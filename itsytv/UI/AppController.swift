@@ -221,8 +221,12 @@ final class AppController: NSObject, NSMenuDelegate {
            KeychainStorage.load(for: lastID) != nil,
            manager.discoveredDevices.contains(where: { $0.id == lastID }) {
             openRemote(for: lastID)
-        } else {
+        } else if manager.discoveredDevices.contains(where: { KeychainStorage.load(for: $0.id) != nil }) {
             openRemote()
+        } else {
+            // Nothing paired in range (first launch, or the TV is off): show the
+            // device list so the click still does something and pairing is reachable.
+            showMenu()
         }
     }
 
