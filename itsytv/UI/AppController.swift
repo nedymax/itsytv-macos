@@ -8,6 +8,13 @@ import ItsytvCore
 
 private let log = Logger(subsystem: "com.itsytv.app", category: "Panel")
 
+extension Notification.Name {
+    /// Posted for ⌘F: show the Apps search field and put the insertion point in it.
+    static let focusAppSearch = Notification.Name("com.itsytv.focusAppSearch")
+    /// Posted by the menu bar icon's menu to open the open remote's shortcut recorder.
+    static let showShortcutRecorder = Notification.Name("com.itsytv.showShortcutRecorder")
+}
+
 enum RemoteKeyboardMapping {
     static func button(for keyCode: UInt16) -> CompanionButton? {
         switch keyCode {
@@ -64,6 +71,7 @@ final class AppController: NSObject, NSMenuDelegate {
     private var lastAlwaysOnTopValue: Bool?
     private var pendingOpenTimeoutWorkItem: DispatchWorkItem?
     private var isReconfiguringPanel = false
+    private var isPresentingAlert = false
     private var isDismissingPanel = false
 
     init(manager: AppleTVManager, iconLoader: AppIconLoader) {
@@ -271,7 +279,7 @@ final class AppController: NSObject, NSMenuDelegate {
             buildDeviceList()
         case .connecting:
             if panel != nil { return }
-            let item = NSMenuItem(title: "Connecting...", action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: "Connecting…", action: nil, keyEquivalent: "")
             item.image = menuSymbol(named: "arrow.triangle.2.circlepath", accessibilityDescription: "Connecting")
             item.isEnabled = false
             menu.addItem(item)
@@ -290,6 +298,7 @@ final class AppController: NSObject, NSMenuDelegate {
             menu.addItem(dismissItem)
         case .connected:
             buildDeviceList()
+            buildPanelOptions()
         }
 
         switch manager.connectionStatus {
@@ -304,8 +313,7 @@ final class AppController: NSObject, NSMenuDelegate {
             }
             #endif
             let loginItem = createCheckboxItem(
-                title: "Launch at login",
-                symbolName: "person.crop.circle.badge.checkmark",
+                title: "Launch at Login",
                 isOn: SMAppService.mainApp.status == .enabled
             ) {
                 do {
@@ -325,21 +333,52 @@ final class AppController: NSObject, NSMenuDelegate {
             }
             menu.addItem(loginItem)
             #if !APPSTORE
-            let updateItem = createActionItem(title: "Check for updates...", symbolName: "arrow.triangle.2.circlepath") {
+            let updateItem = createActionItem(title: "Check for Updates…") {
                 UpdateChecker.check()
             }
             menu.addItem(updateItem)
             #endif
-            let quitItem = createActionItem(title: "Quit", symbolName: "power") {
+            let quitItem = createActionItem(title: "Quit Itsytv") {
                 NSApplication.shared.terminate(nil)
             }
             menu.addItem(quitItem)
         }
     }
 
+    /// Mirrors the panel's context menu so its options are reachable without it.
+    private func buildPanelOptions() {
+        guard panel != nil, let deviceID = manager.connectedDeviceID else { return }
+        let defaults = UserDefaults.standard
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(createCheckboxItem(
+            title: "Always on Top",
+            isOn: defaults.object(forKey: "alwaysOnTop") as? Bool ?? true
+        ) {
+            defaults.set(!(defaults.object(forKey: "alwaysOnTop") as? Bool ?? true), forKey: "alwaysOnTop")
+        })
+        menu.addItem(createCheckboxItem(
+            title: "Show App Search",
+            isOn: defaults.bool(forKey: "showAppsSearch")
+        ) {
+            defaults.set(!defaults.bool(forKey: "showAppsSearch"), forKey: "showAppsSearch")
+        })
+        let shortcut = HotkeyStorage.load(deviceID: deviceID)
+        menu.addItem(createActionItem(title: PanelOptions.shortcutTitle(for: shortcut)) {
+            NotificationCenter.default.post(name: .showShortcutRecorder, object: nil)
+        })
+        if shortcut != nil {
+            menu.addItem(createActionItem(title: "Remove Keyboard Shortcut") {
+                HotkeyStorage.save(deviceID: deviceID, keys: nil)
+            })
+        }
+        menu.addItem(createActionItem(title: "Unpair…") { [weak self] in
+            self?.confirmAndUnpair()
+        })
+    }
+
     private func buildDeviceList() {
         if manager.discoveredDevices.isEmpty {
-            let scanning = NSMenuItem(title: "Scanning for devices...", action: nil, keyEquivalent: "")
+            let scanning = NSMenuItem(title: "Scanning for Devices…", action: nil, keyEquivalent: "")
             scanning.image = menuSymbol(named: "antenna.radiowaves.left.and.right", accessibilityDescription: "Scanning for devices")
             scanning.isEnabled = false
             menu.addItem(scanning)
@@ -392,9 +431,8 @@ final class AppController: NSObject, NSMenuDelegate {
         return item
     }
 
-    private func createCheckboxItem(title: String, symbolName: String, isOn: Bool, action: @escaping () -> Void) -> NSMenuItem {
+    private func createCheckboxItem(title: String, isOn: Bool, action: @escaping () -> Void) -> NSMenuItem {
         let item = ClosureMenuItem(title: title, action: action)
-        item.image = menuSymbol(named: symbolName, accessibilityDescription: title)
         item.state = isOn ? .on : .off
         return item
     }
@@ -425,9 +463,9 @@ final class AppController: NSObject, NSMenuDelegate {
             return
         }
 
-        let panelContent = PanelContentView { [weak self] in
-            self?.dismissPanel()
-        }
+        let panelContent = PanelContentView(
+            onUnpair: { [weak self] in self?.confirmAndUnpair() }
+        )
             .environment(manager)
             .environment(iconLoader)
             .environment(keyboardHighlight)
@@ -584,6 +622,40 @@ final class AppController: NSObject, NSMenuDelegate {
         }
     }
 
+    /// Unpairing deletes the stored credentials and needs a new PIN to undo,
+    /// so ask first. The alert takes key status from the panel; hold off the
+    /// resign-key dismissal while it is up so Cancel returns to the remote.
+    private func confirmAndUnpair() {
+        guard !isPresentingAlert else { return }
+        guard let deviceID = manager.connectedDeviceID else {
+            manager.disconnect()
+            return
+        }
+        let deviceName = manager.connectedDeviceName ?? "Apple TV"
+
+        let alert = NSAlert()
+        alert.messageText = "Unpair “\(deviceName)”?"
+        alert.informativeText = "To use this remote again, you’ll need to pair with a new PIN from your Apple TV."
+        alert.addButton(withTitle: "Unpair")
+        alert.addButton(withTitle: "Cancel")
+        if let panel {
+            // The remote can float at status-bar level; keep the alert above it.
+            alert.window.level = NSWindow.Level(rawValue: max(panel.level.rawValue, NSWindow.Level.modalPanel.rawValue) + 1)
+        }
+
+        isPresentingAlert = true
+        NSApp.activate(ignoringOtherApps: true)
+        let confirmed = alert.runModal() == .alertFirstButtonReturn
+        isPresentingAlert = false
+
+        guard confirmed else {
+            panel?.makeKeyAndOrderFront(nil)
+            return
+        }
+        KeychainStorage.delete(for: deviceID)
+        manager.disconnect()
+    }
+
     private var panelFadeDuration: TimeInterval {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.14
     }
@@ -682,8 +754,7 @@ final class AppController: NSObject, NSMenuDelegate {
                 manager.triggerKeyboardBlink(.siri)
                 return true
             case 3: // Cmd+F
-                let key = "showAppsSearch"
-                UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
+                NotificationCenter.default.post(name: .focusAppSearch, object: nil)
                 return true
             default:
                 break
@@ -933,59 +1004,40 @@ private final class KeyablePanel: NSPanel {
     }
 }
 
-struct PanelMenuButton: View {
-    let deviceID: String
+/// The panel's options, shown when people Control-click or right-click the
+/// remote. The same items appear in the menu bar icon's menu while a remote is
+/// open, since a context menu is hidden by default.
+struct PanelOptionsMenu: View {
+    let deviceID: String?
+    @Binding var currentShortcut: ShortcutKeys?
+    let onAssignShortcut: () -> Void
     let onUnpair: () -> Void
     @AppStorage("alwaysOnTop") private var alwaysOnTop = true
     @AppStorage("showAppsSearch") private var showAppsSearch = false
-    @State private var showingHotkeyRecorder = false
-    @State private var currentHotkey: ShortcutKeys?
 
     var body: some View {
-        Menu {
-            Toggle("Always on top", isOn: $alwaysOnTop)
-            Toggle("Show app search", isOn: $showAppsSearch)
-                .keyboardShortcut("f", modifiers: .command)
-            Divider()
-            Button(hotkeyButtonTitle) {
-                showingHotkeyRecorder = true
-            }
-            .disabled(deviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if currentHotkey != nil {
-                Button("Remove hotkey", role: .destructive) {
-                    HotkeyStorage.save(deviceID: deviceID, keys: nil)
-                    currentHotkey = nil
-                }
-            }
-            Divider()
-            Button("Unpair", role: .destructive, action: onUnpair)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 24, height: 24)
-        }
-        .buttonStyle(.plain)
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Remote options")
-        .accessibilityLabel("Remote options")
-        .popover(isPresented: $showingHotkeyRecorder) {
-            ShortcutRecorderView(deviceID: deviceID) { keys in
-                currentHotkey = keys
-                showingHotkeyRecorder = false
+        Toggle("Always on Top", isOn: $alwaysOnTop)
+        Toggle("Show App Search", isOn: $showAppsSearch)
+        Divider()
+        Button(PanelOptions.shortcutTitle(for: currentShortcut), action: onAssignShortcut)
+            .disabled(deviceID == nil)
+        if let deviceID, currentShortcut != nil {
+            Button("Remove Keyboard Shortcut") {
+                HotkeyStorage.save(deviceID: deviceID, keys: nil)
+                currentShortcut = nil
             }
         }
-        .onAppear {
-            currentHotkey = HotkeyStorage.load(deviceID: deviceID)
-        }
+        Divider()
+        Button("Unpair…", role: .destructive, action: onUnpair)
     }
+}
 
-    private var hotkeyButtonTitle: String {
-        if let keys = currentHotkey {
-            return "Change hotkey (\(keys.displayString))"
+enum PanelOptions {
+    static func shortcutTitle(for keys: ShortcutKeys?) -> String {
+        if let keys {
+            return "Change Keyboard Shortcut (\(keys.displayString))…"
         }
-        return "Assign hotkey..."
+        return "Assign Keyboard Shortcut…"
     }
 }
 
@@ -1056,7 +1108,7 @@ struct ShortcutRecorderView: View {
         if let keys = recordedKeys {
             return keys.displayString
         }
-        return isRecording ? "Press keys..." : "None"
+        return isRecording ? "Press keys…" : "None"
     }
 }
 
@@ -1129,34 +1181,17 @@ final class ShortcutRecorderNSView: NSView {
     }
 }
 
-struct PanelCloseButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 16, height: 16)
-        }
-        .nativePanelControlStyle()
-        .controlSize(.regular)
-        .frame(width: 32, height: 32)
-        .help("Close remote")
-        .accessibilityLabel("Close remote")
-    }
-}
-
 struct PanelContentView: View {
     @Environment(AppleTVManager.self) private var manager
-    let onDismiss: () -> Void
+    let onUnpair: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             switch manager.connectionStatus {
             case .disconnected, .connecting, .connected:
-                RemoteControlView(onDismiss: onDismiss)
+                RemoteControlView(onUnpair: onUnpair)
             case .error(let message):
-                ErrorView(message: message)
+                ErrorView(message: message, onUnpair: onUnpair)
             default:
                 EmptyView()
             }
@@ -1170,11 +1205,11 @@ struct PanelContentView: View {
 extension AppController: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
         guard (notification.object as? NSPanel) === panel,
-              !isReconfiguringPanel else { return }
+              !isReconfiguringPanel, !isPresentingAlert else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let panel = self.panel,
                   !panel.isKeyWindow,
-                  !self.isReconfiguringPanel else { return }
+                  !self.isReconfiguringPanel, !self.isPresentingAlert else { return }
             self.dismissPanel()
         }
     }
