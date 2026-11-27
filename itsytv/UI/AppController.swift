@@ -33,6 +33,21 @@ enum RemoteKeyboardMapping {
     }
 }
 
+enum StatusItemClickAction: Equatable {
+    case toggleRemote
+    case showMenu
+
+    static func resolve(
+        eventType: NSEvent.EventType?,
+        modifierFlags: NSEvent.ModifierFlags
+    ) -> Self {
+        if eventType == .rightMouseUp || modifierFlags.contains(.control) {
+            return .showMenu
+        }
+        return .toggleRemote
+    }
+}
+
 @MainActor
 @Observable
 final class RemoteKeyboardHighlightState {
@@ -168,9 +183,8 @@ final class AppController: NSObject, NSMenuDelegate {
                 icon.isTemplate = true
                 button.image = icon.withSymbolConfiguration(configuration)
             }
-            // Handle clicks ourselves instead of attaching the menu permanently:
-            // a left-click while the remote is closed jumps straight to the last
-            // device; right-click (or any click with the remote open) shows the menu.
+            // Handle clicks ourselves instead of attaching the menu permanently.
+            // Left-click toggles the remote, while right-click opens the menu.
             button.target = self
             button.action = #selector(statusItemClicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -180,29 +194,53 @@ final class AppController: NSObject, NSMenuDelegate {
 
     @objc private func statusItemClicked() {
         let event = NSApp.currentEvent
-        let wantsMenu = event?.type == .rightMouseUp
-            || event?.modifierFlags.contains(.control) == true
+        let action = StatusItemClickAction.resolve(
+            eventType: event?.type,
+            modifierFlags: event?.modifierFlags ?? []
+        )
+        switch action {
+        case .showMenu:
+            showMenu()
+        case .toggleRemote:
+            toggleRemote()
+        }
+    }
 
-        // Remote closed + a reachable, paired last device → open it directly.
-        // Everything else (remote open, right-click, no/unreachable last device)
-        // falls back to the dropdown, as before.
-        if !wantsMenu,
-           panel?.isVisible != true,
-           case .disconnected = manager.connectionStatus,
-           let lastID = manager.lastConnectedDeviceID,
+    private func toggleRemote() {
+        if panel?.isVisible == true {
+            dismissPanel()
+            return
+        }
+
+        if manager.connectionStatus == .connected {
+            showPanel()
+            return
+        }
+
+        if let lastID = manager.lastConnectedDeviceID,
            KeychainStorage.load(for: lastID) != nil,
            manager.discoveredDevices.contains(where: { $0.id == lastID }) {
             openRemote(for: lastID)
         } else {
-            showMenu()
+            openRemote()
         }
     }
 
     /// Pop the status menu by temporarily attaching it, then detach on close
     /// (see `menuDidClose`) so the next click routes back to `statusItemClicked`.
     private func showMenu() {
+        guard let button = statusItem.button else { return }
+        let target = button.target
+        let action = button.action
         statusItem.menu = menu
-        statusItem.button?.performClick(nil)
+        // `performClick` is the AppKit path that gives an NSStatusItem its
+        // native menu placement. Clear the action for the synthetic click so
+        // it cannot re-enter `statusItemClicked` and toggle the panel.
+        button.target = nil
+        button.action = nil
+        button.performClick(nil)
+        button.target = target
+        button.action = action
     }
 
     private func startObserving() {
@@ -215,10 +253,6 @@ final class AppController: NSObject, NSMenuDelegate {
 
     private var lastKnownStatus: ConnectionStatus = .disconnected
     private var lastKnownDeviceCount: Int = 0
-    private var hasPairedDevice: Bool {
-        manager.discoveredDevices.contains { KeychainStorage.load(for: $0.id) != nil }
-    }
-
     private func handleStateChange() {
         let currentStatus = manager.connectionStatus
         let currentDeviceCount = manager.discoveredDevices.count
@@ -255,18 +289,6 @@ final class AppController: NSObject, NSMenuDelegate {
             menu.cancelTracking()
             showPanel()
         }
-    }
-
-    private var shouldShowItsyhomePromo: Bool {
-        let hasDevices = hasPairedDevice
-        let isInstalled: Bool = {
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.nickustinov.itsyhome") else {
-                return false
-            }
-            let path = url.path
-            return path.hasPrefix("/Applications/") || path.hasPrefix(NSHomeDirectory() + "/Applications/")
-        }()
-        return hasDevices && !isInstalled
     }
 
     // MARK: - Menu building
@@ -306,12 +328,6 @@ final class AppController: NSObject, NSMenuDelegate {
             break
         default:
             menu.addItem(NSMenuItem.separator())
-            #if !APPSTORE
-            if shouldShowItsyhomePromo {
-                menu.addItem(createItsyhomePromoItem())
-                menu.addItem(NSMenuItem.separator())
-            }
-            #endif
             let loginItem = createCheckboxItem(
                 title: "Launch at Login",
                 isOn: SMAppService.mainApp.status == .enabled
@@ -434,16 +450,6 @@ final class AppController: NSObject, NSMenuDelegate {
     private func createCheckboxItem(title: String, isOn: Bool, action: @escaping () -> Void) -> NSMenuItem {
         let item = ClosureMenuItem(title: title, action: action)
         item.state = isOn ? .on : .off
-        return item
-    }
-
-    private func createItsyhomePromoItem() -> NSMenuItem {
-        let item = ClosureMenuItem(title: "Try Itsyhome", action: {
-            if let url = URL(string: "macappstore://apps.apple.com/app/itsyhome/id6758070650") {
-                NSWorkspace.shared.open(url)
-            }
-        })
-        item.image = menuSymbol(named: "house.fill", accessibilityDescription: "Try Itsyhome")
         return item
     }
 
@@ -969,13 +975,14 @@ private final class DeviceMenuItemView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard isMenuHighlighted || isPressed else { return }
         (isPressed ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 6, yRadius: 6).fill()
     }
 
     private func updateContentColors() {
-        nameLabel.textColor = isPressed ? .selectedMenuItemTextColor : .labelColor
+        let isHighlighted = isMenuHighlighted || isPressed
+        nameLabel.textColor = isHighlighted ? .selectedMenuItemTextColor : .labelColor
         if shortcutLabel.textColor != .systemRed {
-            shortcutLabel.textColor = isPressed ? .selectedMenuItemTextColor.withAlphaComponent(0.7) : .tertiaryLabelColor
+            shortcutLabel.textColor = isHighlighted ? .selectedMenuItemTextColor.withAlphaComponent(0.7) : .tertiaryLabelColor
         }
     }
 }

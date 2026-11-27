@@ -4,6 +4,27 @@ import XCTest
 @testable import Itsytv
 
 final class ShellStateTests: XCTestCase {
+    func testStatusItemLeftClickTogglesRemote() {
+        XCTAssertEqual(
+            StatusItemClickAction.resolve(eventType: .leftMouseUp, modifierFlags: []),
+            .toggleRemote
+        )
+    }
+
+    func testStatusItemRightClickOpensMenu() {
+        XCTAssertEqual(
+            StatusItemClickAction.resolve(eventType: .rightMouseUp, modifierFlags: []),
+            .showMenu
+        )
+    }
+
+    func testStatusItemControlClickOpensMenu() {
+        XCTAssertEqual(
+            StatusItemClickAction.resolve(eventType: .leftMouseUp, modifierFlags: .control),
+            .showMenu
+        )
+    }
+
     func testEmptyDeviceIDsAreRejectedForHotkeys() {
         XCTAssertFalse(HotkeyStorage.isValidDeviceID(""))
         XCTAssertFalse(HotkeyStorage.isValidDeviceID("   \n"))
