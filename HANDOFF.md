@@ -41,8 +41,8 @@ Repeat the command with `-DAPPSTORE` for the App Store variant.
 
 The app workflow passed on the release branch after the final status-item routing fix.
 
-- Run: https://github.com/nedymax/itsytv-macos/actions/runs/46055584752
-- Artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15227210094 (`Itsytv-macOS-26.tar.gz`)
+- Run: https://github.com/nedymax/itsytv-macos/actions/runs/46058475912
+- Artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15228122404 (`Itsytv-macOS-26.tar.gz`)
 
 GitHub currently reports no registered workflows or runs for `nedymax/itsytv-core`, even though `.github/workflows/tests.yml` is present on `main` and `release/2.1`. The core release was therefore verified locally with the native build and stand-in XCTest harness. Re-enable or register Actions for the fork before treating a hosted core result as available.
 
