@@ -2,10 +2,14 @@
 set -e
 
 # Configuration
+# TEAM_ID, SIGNING_IDENTITY and PROFILE_NAME can be overridden from the
+# environment to sign a build with a different Developer ID.
 APP_NAME="Itsytv"
 BUNDLE_ID="com.itsytv.app"
 VERSION=$(grep 'MARKETING_VERSION:' project.yml | grep -v CFBundle | sed 's/.*: *"\(.*\)"/\1/')
-SIGNING_IDENTITY="Developer ID Application: Nikolajs Ustinovs (R892A93W42)"
+TEAM_ID="${TEAM_ID:-R892A93W42}"
+SIGNING_IDENTITY="${SIGNING_IDENTITY:-Developer ID Application: Nikolajs Ustinovs ($TEAM_ID)}"
+PROFILE_NAME="${PROFILE_NAME:-Itsytv Developer ID}"
 
 # Paths
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -42,9 +46,9 @@ echo "==> Checking architectures..."
 lipo -info "$ARCHIVE_APP/Contents/MacOS/$APP_NAME"
 
 # Find Developer ID provisioning profile
-PROFILE_PATH=$(find ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles -name "*.provisionprofile" -exec sh -c 'security cms -D -i "$1" 2>/dev/null | grep -q "Itsytv Developer ID" && echo "$1"' _ {} \;)
+PROFILE_PATH=$(find ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles -name "*.provisionprofile" -exec sh -c 'security cms -D -i "$1" 2>/dev/null | grep -q "$2" && echo "$1"' _ {} "$PROFILE_NAME" \; | head -n 1)
 if [ -z "$PROFILE_PATH" ]; then
-    echo "ERROR: 'Itsytv Developer ID' provisioning profile not found."
+    echo "ERROR: '$PROFILE_NAME' provisioning profile not found."
     echo "Download it from developer.apple.com and double-click to install."
     exit 1
 fi
@@ -66,16 +70,18 @@ done
 RESOLVED_ENTITLEMENTS="$DIST_DIR/itsytv-resolved.entitlements"
 cp "$PROJECT_DIR/itsytv/itsytv-direct.entitlements" "$RESOLVED_ENTITLEMENTS"
 
-# Inject entitlements that Xcode normally adds during signing
-sed -i '' 's|</dict>|    <key>com.apple.application-identifier</key>\
-    <string>R892A93W42.com.itsytv.app</string>\
-    <key>com.apple.developer.team-identifier</key>\
-    <string>R892A93W42</string>\
-    <key>keychain-access-groups</key>\
-    <array>\
-        <string>R892A93W42.*</string>\
-    </array>\
-</dict>|' "$RESOLVED_ENTITLEMENTS"
+# Inject entitlements that Xcode normally adds during signing. The keychain
+# group is this app's own, not a team-wide wildcard: the app has no business
+# reading keychain items that belong to other apps from the same team.
+sed -i '' "s|</dict>|    <key>com.apple.application-identifier</key>\\
+    <string>$TEAM_ID.$BUNDLE_ID</string>\\
+    <key>com.apple.developer.team-identifier</key>\\
+    <string>$TEAM_ID</string>\\
+    <key>keychain-access-groups</key>\\
+    <array>\\
+        <string>$TEAM_ID.$BUNDLE_ID</string>\\
+    </array>\\
+</dict>|" "$RESOLVED_ENTITLEMENTS"
 
 # Sign the app bundle with resolved entitlements
 codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" \

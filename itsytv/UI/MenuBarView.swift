@@ -18,6 +18,7 @@ struct RemoteControlView: View {
     @State private var appSearchText = ""
     @State private var appSearchFocusRequested = false
     @State private var showUnpairHint = false
+    @State private var unpairHintTask: Task<Void, Never>?
     @AppStorage("showAppsSearch") private var showAppsSearch = false
 
     private var isConnected: Bool {
@@ -71,8 +72,10 @@ struct RemoteControlView: View {
                 }
             }
 
-            // "Taking too long?" unpair hint
-            if showUnpairHint && !isConnected {
+            // "Taking too long?" hint. By far the usual cause is an Apple TV
+            // that is off or asleep, so say that first; unpairing stays
+            // available for a pairing the TV has forgotten.
+            if showUnpairHint && manager.connectionStatus == .connecting {
                 VStack(spacing: 4) {
                     Text("Taking too long?")
                         .font(.caption)
@@ -119,7 +122,7 @@ struct RemoteControlView: View {
                     ZStack {
                         // Remote always rendered (hidden when on apps to keep size)
                         VStack(spacing: 0) {
-                            RemoteTabContent()
+                            RemoteTabContent(swipeEnabled: selectedTab == .remote && isConnected)
                             NowPlayingBar()
                         }
                         .opacity(selectedTab == .remote ? 1 : 0)
@@ -149,6 +152,9 @@ struct RemoteControlView: View {
             if let deviceID = manager.connectedDeviceID {
                 currentShortcut = HotkeyStorage.load(deviceID: deviceID)
             }
+        }
+        .onChange(of: manager.connectedDeviceID) { _, newID in
+            currentShortcut = newID.flatMap { HotkeyStorage.load(deviceID: $0) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .showShortcutRecorder)) { _ in
             if let deviceID = manager.connectedDeviceID {
@@ -201,12 +207,15 @@ struct RemoteControlView: View {
     }
 
     /// Reset and (re)arm the 5-second "Taking too long?" unpair hint.
+    /// Re-arming cancels the previous countdown, so the hint always means
+    /// five seconds of the *current* attempt.
     private func scheduleUnpairHint() {
+        unpairHintTask?.cancel()
         showUnpairHint = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-            if !isConnected {
-                withAnimation { showUnpairHint = true }
-            }
+        unpairHintTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, !isConnected else { return }
+            withAnimation { showUnpairHint = true }
         }
     }
 }
@@ -518,13 +527,20 @@ enum RemoteLayout {
 
 struct RemoteTabContent: View {
     @Environment(AppleTVManager.self) private var manager
+    /// False while this content is only kept around for layout (Apps tab) or
+    /// the remote is not connected.
+    var swipeEnabled = true
     private let buttonSize = RemoteLayout.button
     private let buttonGap = RemoteLayout.buttonGap
 
     var body: some View {
         VStack(spacing: RemoteLayout.clickpadToButtons) {
             // D-pad
-            DPadView(onPress: { button, action in manager.pressButton(button, action: action) }, size: RemoteLayout.clickpad)
+            DPadView(
+                onPress: { button, action in manager.pressButton(button, action: action) },
+                size: RemoteLayout.clickpad,
+                swipeEnabled: swipeEnabled
+            )
                 // With the tab control's 4 pt frame inset and the 6 pt stack spacing,
                 // this leaves 16 pt between the tabs and the clickpad.
                 .padding(.top, 6)
@@ -664,6 +680,20 @@ struct AppGridView: View {
                 .padding(.horizontal, RemoteLayout.gutter)
                 .padding(.bottom, 10)
             }
+            .task(id: draggingBundleID) {
+                // `onDrag` has no "ended" callback, and a drop outside the grid
+                // never reaches a drop delegate. The drag is over once the
+                // mouse button is up, so watch for that while one is running.
+                guard draggingBundleID != nil else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    if Task.isCancelled { return }
+                    if NSEvent.pressedMouseButtons & 1 == 0 {
+                        finishDrag()
+                        return
+                    }
+                }
+            }
             .onAppear {
                 apps = manager.orderedApps
                 iconLoader.loadIcons(for: manager.installedApps)
@@ -677,6 +707,13 @@ struct AppGridView: View {
             }
             } // VStack
         }
+    }
+
+    /// Clear the dragging highlight and keep the order the grid is showing.
+    private func finishDrag() {
+        guard draggingBundleID != nil else { return }
+        draggingBundleID = nil
+        manager.saveAppOrder(apps.map(\.bundleID))
     }
 
     @ViewBuilder
@@ -1005,12 +1042,14 @@ private final class DPadGestureNSView: NSView, NSViewToolTipOwner {
 /// rather than the responder chain, so it never intercepts the button clicks
 /// layered beneath it; a swipe is only claimed while the cursor is over the pad.
 private struct DPadSwipeCapture: NSViewRepresentable {
+    let isEnabled: Bool
     let onBegan: () -> Void
     let onChanged: (CGPoint) -> Void
     let onEnded: (CGPoint, CGPoint) -> Void
 
     func makeNSView(context: Context) -> DPadSwipeCaptureView {
         let view = DPadSwipeCaptureView()
+        view.isEnabled = isEnabled
         view.onBegan = onBegan
         view.onChanged = onChanged
         view.onEnded = onEnded
@@ -1018,6 +1057,7 @@ private struct DPadSwipeCapture: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: DPadSwipeCaptureView, context: Context) {
+        nsView.isEnabled = isEnabled
         nsView.onBegan = onBegan
         nsView.onChanged = onChanged
         nsView.onEnded = onEnded
@@ -1029,6 +1069,13 @@ private struct DPadSwipeCapture: NSViewRepresentable {
 }
 
 private final class DPadSwipeCaptureView: NSView {
+    /// The monitor below sees every scroll in the app, and the pad stays in
+    /// the view tree (invisible) while the Apps tab is showing. Without this
+    /// gate, scrolling the app grid over where the pad sits would be swallowed
+    /// and sent to the Apple TV as swipes.
+    var isEnabled = true {
+        didSet { if !isEnabled { end() } }
+    }
     var onBegan: (() -> Void)?
     var onChanged: ((CGPoint) -> Void)?
     var onEnded: ((CGPoint, CGPoint) -> Void)?
@@ -1081,6 +1128,7 @@ private final class DPadSwipeCaptureView: NSView {
         // Only precise gestures (trackpad / Magic Mouse) act as swipes; a
         // classic notched wheel keeps its normal behaviour.
         guard event.hasPreciseScrollingDeltas else { return event }
+        guard isEnabled, !isHiddenOrHasHiddenAncestor else { return event }
         guard active || cursorIsOverDPad(event) else { return event }
 
         // `scrollingDelta*` is pre-inverted to match the system "Natural scrolling"
@@ -1140,6 +1188,7 @@ struct DPadView: View {
     @Environment(RemoteKeyboardHighlightState.self) private var keyboardHighlight
     let onPress: (CompanionButton, InputAction) -> Void
     let size: CGFloat
+    var swipeEnabled = true
     @State private var blinkOpacity: Double = 0
     @State private var isPressed = false
 
@@ -1208,6 +1257,7 @@ struct DPadView: View {
         // matching iOS. Hit testing stays off so button clicks pass through.
         .overlay(
             DPadSwipeCapture(
+                isEnabled: swipeEnabled,
                 onBegan: { manager.touchBegan(referenceSize: CGSize(width: size * 1.5, height: size * 1.5)) },
                 onChanged: { manager.touchMoved(translation: $0) },
                 onEnded: { manager.touchEnded(translation: $0, velocity: $1) }
@@ -1399,10 +1449,43 @@ private struct PowerButton: View {
     }
 }
 
+/// macOS is waiting for the user to allow Itsytv in Local Network privacy.
+struct LocalNetworkDeniedView: View {
+    @Environment(AppleTVManager.self) private var manager
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.title)
+                .foregroundStyle(.orange)
+                .accessibilityLabel("Local network access required")
+            Text("Local network access is off")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+            Text("Turn on Itsytv in System Settings → Privacy & Security → Local Network.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Open Privacy & Security") {
+                SystemSettingsPane.privacySecurity.open()
+            }
+            .buttonStyle(.borderedProminent)
+            Button("Cancel") {
+                manager.disconnect()
+            }
+            .font(.caption)
+            .buttonStyle(.plain)
+        }
+        .padding(24)
+    }
+}
+
 struct ErrorView: View {
     @Environment(AppleTVManager.self) private var manager
     let message: String
     let onUnpair: () -> Void
+    /// Closes the panel after dismissing a connection error.
+    var onDismiss: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1415,6 +1498,7 @@ struct ErrorView: View {
                 .multilineTextAlignment(.center)
             Button("Dismiss") {
                 manager.disconnect()
+                onDismiss?()
             }
             .buttonStyle(.borderedProminent)
 
@@ -1448,7 +1532,7 @@ struct SettingsView: View {
                             Text(friendlyName(for: id))
                             Spacer()
                             Button("Remove") {
-                                KeychainStorage.delete(for: id)
+                                Pairing.forget(id)
                                 pairedDeviceIDs.removeAll { $0 == id }
                             }
                             .foregroundStyle(.red)

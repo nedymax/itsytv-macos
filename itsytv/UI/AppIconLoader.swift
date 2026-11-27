@@ -85,7 +85,7 @@ final class AppIconLoader {
     }
 }
 
-private enum AppArtworkFallbackFetcher {
+enum AppArtworkFallbackFetcher {
     static func fetchUSArtwork(bundleID: String, name: String, completion: @escaping (Data?) -> Void) {
         fetchLookup(bundleID: bundleID, name: name, entities: ["tvSoftware", "software"], completion: completion)
     }
@@ -97,7 +97,7 @@ private enum AppArtworkFallbackFetcher {
         completion: @escaping (Data?) -> Void
     ) {
         guard let entity = entities.first else {
-            fetchSearch(name: name, completion: completion)
+            fetchSearch(bundleID: bundleID, name: name, completion: completion)
             return
         }
 
@@ -113,7 +113,7 @@ private enum AppArtworkFallbackFetcher {
             return
         }
 
-        fetchArtworkURL(from: url) { artworkURL in
+        fetchArtworkURL(from: url, bundleID: bundleID, name: name) { artworkURL in
             guard let artworkURL else {
                 fetchLookup(bundleID: bundleID, name: name, entities: Array(entities.dropFirst()), completion: completion)
                 return
@@ -122,19 +122,19 @@ private enum AppArtworkFallbackFetcher {
         }
     }
 
-    private static func fetchSearch(name: String, completion: @escaping (Data?) -> Void) {
+    private static func fetchSearch(bundleID: String, name: String, completion: @escaping (Data?) -> Void) {
         var components = URLComponents(string: "https://itunes.apple.com/search")
         components?.queryItems = [
             URLQueryItem(name: "term", value: name),
             URLQueryItem(name: "entity", value: "software"),
             URLQueryItem(name: "country", value: "us"),
-            URLQueryItem(name: "limit", value: "1"),
+            URLQueryItem(name: "limit", value: "5"),
         ]
         guard let url = components?.url else {
             DispatchQueue.main.async { completion(nil) }
             return
         }
-        fetchArtworkURL(from: url) { artworkURL in
+        fetchArtworkURL(from: url, bundleID: bundleID, name: name) { artworkURL in
             guard let artworkURL else {
                 DispatchQueue.main.async { completion(nil) }
                 return
@@ -143,19 +143,36 @@ private enum AppArtworkFallbackFetcher {
         }
     }
 
-    private static func fetchArtworkURL(from url: URL, completion: @escaping (URL?) -> Void) {
+    private static func fetchArtworkURL(
+        from url: URL,
+        bundleID: String,
+        name: String,
+        completion: @escaping (URL?) -> Void
+    ) {
         URLSession.shared.dataTask(with: url) { data, response, _ in
             guard let response = response as? HTTPURLResponse,
                   (200..<300).contains(response.statusCode),
                   let data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let result = (json["results"] as? [[String: Any]])?.first,
-                  let value = result["artworkUrl512"] as? String ?? result["artworkUrl100"] as? String else {
+                  let artworkURL = matchingArtworkURL(in: data, bundleID: bundleID, name: name) else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
-            DispatchQueue.main.async { completion(URL(string: value)) }
+            DispatchQueue.main.async { completion(artworkURL) }
         }.resume()
+    }
+
+    /// Pick the artwork of the result that is actually this app. A name
+    /// search returns whatever ranks highest, so a result only counts if its
+    /// bundle ID or its exact name matches; no icon beats another app's icon.
+    static func matchingArtworkURL(in data: Data, bundleID: String, name: String) -> URL? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = json["results"] as? [[String: Any]] else { return nil }
+        let match = results.first { ($0["bundleId"] as? String) == bundleID }
+            ?? results.first { ($0["trackName"] as? String)?.caseInsensitiveCompare(name) == .orderedSame }
+        guard let match,
+              let value = match["artworkUrl512"] as? String ?? match["artworkUrl100"] as? String,
+              let url = URL(string: value), url.scheme == "https" else { return nil }
+        return url
     }
 
     private static func download(from url: URL, completion: @escaping (Data?) -> Void) {

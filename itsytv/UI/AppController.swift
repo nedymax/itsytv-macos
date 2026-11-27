@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import Combine
 import Observation
 import ServiceManagement
 import os.log
@@ -78,9 +77,10 @@ final class AppController: NSObject, NSMenuDelegate {
     private let manager: AppleTVManager
     private let iconLoader: AppIconLoader
     private let keyboardHighlight = RemoteKeyboardHighlightState()
-    private var observation: AnyCancellable?
+    private var isObservingManager = true
     private var panel: NSPanel?
     private var panelDeviceID: String?
+    private var remoteWindow = RemoteWindow()
     private var keyboardMonitor: Any?
     private var alwaysOnTopObserver: NSObjectProtocol?
     private var lastAlwaysOnTopValue: Bool?
@@ -88,6 +88,7 @@ final class AppController: NSObject, NSMenuDelegate {
     private var isReconfiguringPanel = false
     private var isPresentingAlert = false
     private var isDismissingPanel = false
+    private var disconnectsOnDismissal = true
 
     init(manager: AppleTVManager, iconLoader: AppIconLoader) {
         self.manager = manager
@@ -106,14 +107,14 @@ final class AppController: NSObject, NSMenuDelegate {
             NotificationCenter.default.removeObserver(observer)
             alwaysOnTopObserver = nil
         }
-        observation?.cancel()
-        observation = nil
+        isObservingManager = false
         pendingOpenTimeoutWorkItem?.cancel()
         pendingOpenTimeoutWorkItem = nil
         HotkeyManager.shared.unregisterAll()
         panel?.close()
         panel = nil
         panelDeviceID = nil
+        remoteWindow.closed()
         isDismissingPanel = false
     }
 
@@ -121,12 +122,35 @@ final class AppController: NSObject, NSMenuDelegate {
         HotkeyManager.shared.reregisterAll()
         HotkeyManager.shared.onHotkeyPressed = { [weak self] deviceID in
             guard let self else { return }
-            if self.panel?.isVisible == true && self.panelDeviceID == deviceID {
+            // A hotkey only ever opens a paired device. Connecting to an
+            // unpaired one starts pairing, which puts a PIN on the TV.
+            guard KeychainStorage.load(for: deviceID) != nil else { return }
+            let remoteOnCurrentDesktop = self.panel.map { $0.isVisible && $0.isOnActiveSpace } ?? false
+            switch self.remoteWindow.hotkey(deviceID, remoteOnCurrentDesktop: remoteOnCurrentDesktop) {
+            case .close:
                 self.dismissPanel()
-            } else {
+            case .open:
                 self.openRemote(for: deviceID)
             }
         }
+        manager.onDeviceIdentifierChanged = { [weak self] oldID, newID in
+            self?.migrateDeviceSettings(from: oldID, to: newID)
+        }
+    }
+
+    /// The Apple TV was renamed and the core moved its pairing to the new
+    /// name. Bring along what the app stores per device.
+    private func migrateDeviceSettings(from oldID: String, to newID: String) {
+        HotkeyStorage.move(from: oldID, to: newID)
+
+        let defaults = UserDefaults.standard
+        if let origin = defaults.dictionary(forKey: "panelOrigin_\(oldID)") {
+            if defaults.dictionary(forKey: "panelOrigin_\(newID)") == nil {
+                defaults.set(origin, forKey: "panelOrigin_\(newID)")
+            }
+            defaults.removeObject(forKey: "panelOrigin_\(oldID)")
+        }
+        ItsyTVShortcuts.updateAppShortcutParameters()
     }
 
     private var pendingOpenDeviceID: String?
@@ -139,26 +163,28 @@ final class AppController: NSObject, NSMenuDelegate {
             // Pick the first discovered device that has stored credentials
             targetID = manager.discoveredDevices.first(where: { KeychainStorage.load(for: $0.id) != nil })?.id
         }
-        let discoveredCount = manager.discoveredDevices.count
-        log.error("openRemote: targetID=\(targetID ?? "nil", privacy: .public) discoveredCount=\(discoveredCount, privacy: .public)")
         guard let targetID else {
-            log.error("openRemote: no targetID, returning")
+            log.debug("openRemote: no paired device to open")
+            return
+        }
+
+        if remoteWindow.pick(targetID, connectionOpen: manager.connectionStatus != .disconnected) == .bringForward {
+            bringPanelHere()
             return
         }
 
         if let device = manager.discoveredDevices.first(where: { $0.id == targetID }) {
-            log.error("openRemote: device found, connecting")
             pendingOpenTimeoutWorkItem?.cancel()
             pendingOpenTimeoutWorkItem = nil
             connectAndShow(device)
         } else {
-            log.error("openRemote: device not discovered yet, setting pendingOpenDeviceID")
+            log.debug("openRemote: device not discovered yet, waiting briefly")
             pendingOpenDeviceID = targetID
             pendingOpenTimeoutWorkItem?.cancel()
             let workItem = DispatchWorkItem { [weak self] in
                 guard self?.pendingOpenDeviceID == targetID else { return }
                 self?.pendingOpenDeviceID = nil
-                log.warning("openRemote: timed out waiting for device \(targetID, privacy: .public)")
+                log.warning("openRemote: timed out waiting for device")
             }
             pendingOpenTimeoutWorkItem = workItem
             DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: workItem)
@@ -166,6 +192,11 @@ final class AppController: NSObject, NSMenuDelegate {
     }
 
     private func connectAndShow(_ device: AppleTVDevice) {
+        if remoteWindow.isOpen, remoteWindow.deviceID != device.id {
+            savePanelPosition()
+            remoteWindow.connecting(to: device.id)
+            panelDeviceID = device.id
+        }
         manager.connect(to: device)
         if KeychainStorage.load(for: device.id) != nil {
             showPanel()
@@ -194,15 +225,22 @@ final class AppController: NSObject, NSMenuDelegate {
 
     @objc private func statusItemClicked() {
         let event = NSApp.currentEvent
-        let action = StatusItemClickAction.resolve(
-            eventType: event?.type,
-            modifierFlags: event?.modifierFlags ?? []
-        )
-        switch action {
-        case .showMenu:
+        let wantsMenu = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
+
+        if !wantsMenu, let panel, !panel.isOnActiveSpace || !panel.isVisible {
+            bringPanelHere()
+            return
+        }
+
+        if !wantsMenu,
+           panel?.isVisible != true,
+           case .disconnected = manager.connectionStatus,
+           let lastID = manager.lastConnectedDeviceID,
+           KeychainStorage.load(for: lastID) != nil,
+           manager.discoveredDevices.contains(where: { $0.id == lastID }) {
+            openRemote(for: lastID)
+        } else {
             showMenu()
-        case .toggleRemote:
-            toggleRemote()
         }
     }
 
@@ -248,11 +286,26 @@ final class AppController: NSObject, NSMenuDelegate {
     }
 
     private func startObserving() {
-        observation = Timer.publish(every: 0.3, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in
-                self?.handleStateChange()
+        observeManagerChanges()
+    }
+
+    /// Register one observation pass. Observation invalidates the pass after a
+    /// tracked manager property changes, so re-register from the main queue.
+    private func observeManagerChanges() {
+        guard isObservingManager else { return }
+        withObservationTracking { [weak self] in
+            guard let self else { return }
+            _ = self.manager.connectionStatus
+            _ = self.manager.discoveredDevices
+            _ = self.manager.connectedDeviceID
+            _ = self.manager.connectedDeviceName
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isObservingManager else { return }
+                self.handleStateChange()
+                self.observeManagerChanges()
             }
+        }
     }
 
     private var lastKnownStatus: ConnectionStatus = .disconnected
@@ -271,6 +324,16 @@ final class AppController: NSObject, NSMenuDelegate {
             return
         }
 
+        // The panel stays up when the manager moves straight to another device
+        // (a hotkey or a Shortcut for a second Apple TV), so re-key it.
+        // Otherwise the hotkey toggle, the saved position and the per-device
+        // menu would all still refer to the previous Apple TV.
+        if panel != nil, let currentID = manager.connectedDeviceID, currentID != panelDeviceID {
+            savePanelPosition()
+            panelDeviceID = currentID
+            remoteWindow.connecting(to: currentID)
+        }
+
         guard currentStatus != lastKnownStatus || currentDeviceCount != lastKnownDeviceCount else { return }
         lastKnownStatus = currentStatus
         lastKnownDeviceCount = currentDeviceCount
@@ -287,7 +350,15 @@ final class AppController: NSObject, NSMenuDelegate {
             } else {
                 rebuildMenu()
             }
-        case .pairing, .error:
+        case .pairing:
+            // PIN entry lives in the menu, and opening the menu takes focus
+            // from the panel. Left up, the panel would be dismissed by that
+            // focus change and take the pairing attempt down with it.
+            dismissPanel(disconnecting: false)
+            rebuildMenu()
+        case .localNetworkDenied:
+            rebuildMenu()
+        case .error:
             rebuildMenu()
         case .connected:
             menu.cancelTracking()
@@ -312,6 +383,20 @@ final class AppController: NSObject, NSMenuDelegate {
         case .pairing:
             let pairing = PairingMenuItem(manager: manager)
             menu.addItem(pairing)
+        case .localNetworkDenied:
+            let title = NSMenuItem(title: "Local network access is off", action: nil, keyEquivalent: "")
+            title.isEnabled = false
+            menu.addItem(title)
+            let details = NSMenuItem(title: "Turn on Itsytv under Local Network", action: nil, keyEquivalent: "")
+            details.isEnabled = false
+            menu.addItem(details)
+            menu.addItem(NSMenuItem.separator())
+            menu.addItem(createActionItem(title: "Open Privacy & Security…", symbolName: "hand.raised") {
+                SystemSettingsPane.privacySecurity.open()
+            })
+            menu.addItem(createActionItem(title: "Cancel") { [weak self] in
+                self?.manager.disconnect()
+            })
         case .error(let message):
             let errorItem = NSMenuItem(title: message, action: nil, keyEquivalent: "")
             errorItem.image = menuSymbol(named: "exclamationmark.triangle.fill", accessibilityDescription: "Connection error")
@@ -328,7 +413,7 @@ final class AppController: NSObject, NSMenuDelegate {
         }
 
         switch manager.connectionStatus {
-        case .pairing, .connecting:
+        case .pairing, .connecting, .localNetworkDenied:
             break
         default:
             menu.addItem(NSMenuItem.separator())
@@ -470,11 +555,13 @@ final class AppController: NSObject, NSMenuDelegate {
 
     private func showPanel() {
         if panel != nil {
+            bringPanelHere()
             return
         }
 
         let panelContent = PanelContentView(
-            onUnpair: { [weak self] in self?.confirmAndUnpair() }
+            onUnpair: { [weak self] in self?.confirmAndUnpair() },
+            onDismiss: { [weak self] in self?.dismissPanel() }
         )
             .environment(manager)
             .environment(iconLoader)
@@ -501,7 +588,7 @@ final class AppController: NSObject, NSMenuDelegate {
         lastAlwaysOnTopValue = alwaysOnTop
         panel.level = alwaysOnTop ? .statusBar : .normal
         panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.fullScreenAuxiliary]
+        panel.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         panel.isMovableByWindowBackground = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -540,6 +627,7 @@ final class AppController: NSObject, NSMenuDelegate {
 
         self.panel = panel
         self.panelDeviceID = manager.connectedDeviceID
+        if let deviceID = manager.connectedDeviceID { remoteWindow.opened(for: deviceID) }
         installKeyboardMonitor()
 
         // Observe "Always on top" toggle changes while panel is open
@@ -604,9 +692,28 @@ final class AppController: NSObject, NSMenuDelegate {
         return vibrancy
     }
 
-    private func dismissPanel() {
+    /// Show the existing panel on the user's current Space and bring it forward.
+    private func bringPanelHere() {
+        guard let panel else { return }
+        panel.collectionBehavior.insert(.moveToActiveSpace)
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        if let origin = PanelPositioning.resolvedOrigin(
+            savedOrigin: panel.frame.origin,
+            panelSize: panel.frame.size,
+            visibleFrames: NSScreen.screens.map(\.visibleFrame),
+            statusItemFrame: nil
+        ) {
+            panel.setFrameOrigin(origin)
+        }
+    }
+
+    /// Close the panel. By default that also ends the session; pass `false`
+    /// when the connection has moved on to something the panel doesn't show.
+    private func dismissPanel(disconnecting: Bool = true) {
         guard let panel, !isDismissingPanel else { return }
         isDismissingPanel = true
+        disconnectsOnDismissal = disconnecting
         removeKeyboardMonitor()
         if let observer = alwaysOnTopObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -662,7 +769,7 @@ final class AppController: NSObject, NSMenuDelegate {
             panel?.makeKeyAndOrderFront(nil)
             return
         }
-        KeychainStorage.delete(for: deviceID)
+        Pairing.forget(deviceID)
         manager.disconnect()
     }
 
@@ -684,11 +791,13 @@ final class AppController: NSObject, NSMenuDelegate {
         panel.close()
         self.panel = nil
         panelDeviceID = nil
+        remoteWindow.closed()
         lastAlwaysOnTopValue = nil
         isDismissingPanel = false
-        if manager.connectionStatus != .disconnected {
+        if disconnectsOnDismissal, manager.connectionStatus != .disconnected {
             manager.disconnect()
         }
+        disconnectsOnDismissal = true
     }
 
     private func savePanelPosition() {
@@ -1162,7 +1271,11 @@ final class ShortcutRecorderNSView: NSView {
             guard let self, self.isRecording, let window = self.window,
                   window.isKeyWindow, NSApp.keyWindow === window, event.window === window else { return event }
 
-            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            // Only the four real modifiers count. The device-independent mask
+            // also carries Caps Lock, Fn and the numeric-pad flag, which would
+            // let a bare key through — and a bare key registered as a global
+            // hotkey stops working in every other app.
+            let modifiers = event.modifierFlags.intersection(ShortcutKeys.allowedModifiers)
 
             // Require at least one modifier
             guard !modifiers.isEmpty else { return event }
@@ -1195,14 +1308,17 @@ final class ShortcutRecorderNSView: NSView {
 struct PanelContentView: View {
     @Environment(AppleTVManager.self) private var manager
     let onUnpair: () -> Void
+    let onDismiss: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             switch manager.connectionStatus {
             case .disconnected, .connecting, .connected:
                 RemoteControlView(onUnpair: onUnpair)
+            case .localNetworkDenied:
+                LocalNetworkDeniedView()
             case .error(let message):
-                ErrorView(message: message, onUnpair: onUnpair)
+                ErrorView(message: message, onUnpair: onUnpair, onDismiss: onDismiss)
             default:
                 EmptyView()
             }
@@ -1233,6 +1349,7 @@ extension AppController: NSWindowDelegate {
             }
             panel = nil
             panelDeviceID = nil
+            remoteWindow.closed()
         }
     }
 }

@@ -5,6 +5,9 @@ struct ShortcutKeys: Codable, Equatable {
     var modifiers: UInt
     var keyCode: UInt16
 
+    /// The modifiers a global hotkey may be built from.
+    static let allowedModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+
     var displayString: String {
         var result = ""
         let flags = NSEvent.ModifierFlags(rawValue: modifiers)
@@ -32,7 +35,7 @@ struct ShortcutKeys: Codable, Equatable {
     }
 
     var menuModifierFlags: NSEvent.ModifierFlags {
-        NSEvent.ModifierFlags(rawValue: modifiers).intersection(.deviceIndependentFlagsMask)
+        NSEvent.ModifierFlags(rawValue: modifiers).intersection(Self.allowedModifiers)
     }
 
     var isReservedMacShortcut: Bool {
@@ -106,6 +109,7 @@ struct ShortcutKeys: Codable, Equatable {
 enum HotkeyRegistrationError: LocalizedError, Equatable {
     case invalidDeviceID
     case reservedMacShortcut
+    case missingModifier
     case registrationFailed(OSStatus)
     case storageFailed
 
@@ -115,6 +119,8 @@ enum HotkeyRegistrationError: LocalizedError, Equatable {
             return "Select a valid Apple TV before assigning a shortcut."
         case .reservedMacShortcut:
             return "⌘W and ⌘H keep their standard macOS behavior and cannot be assigned."
+        case .missingModifier:
+            return "A shortcut needs ⌘, ⌥, ⌃ or ⇧ with a key."
         case .registrationFailed(let status):
             return "macOS could not register this shortcut (error \(status)). It may already be in use."
         case .storageFailed:
@@ -180,6 +186,12 @@ final class HotkeyManager {
         guard !keys.isReservedMacShortcut else {
             registrationFailures[deviceID] = .reservedMacShortcut
             return .failure(.reservedMacShortcut)
+        }
+        // Never grab a bare key system-wide, even if one was saved by an
+        // earlier version of the recorder.
+        guard !keys.menuModifierFlags.isEmpty else {
+            registrationFailures[deviceID] = .missingModifier
+            return .failure(.missingModifier)
         }
 
         let id = nextId
@@ -292,6 +304,15 @@ enum HotkeyStorage {
 
     static func load(deviceID: String) -> ShortcutKeys? {
         loadAll()[deviceID]
+    }
+
+    /// Carry a hotkey over to a device's new identifier.
+    static func move(from oldDeviceID: String, to newDeviceID: String) {
+        guard let keys = load(deviceID: oldDeviceID) else { return }
+        save(deviceID: oldDeviceID, keys: nil)
+        if load(deviceID: newDeviceID) == nil {
+            save(deviceID: newDeviceID, keys: keys)
+        }
     }
 
     static func loadAll() -> [String: ShortcutKeys] {

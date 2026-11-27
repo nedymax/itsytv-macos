@@ -105,4 +105,57 @@ final class ShellStateTests: XCTestCase {
         XCTAssertFalse(name.contains("/"))
         XCTAssertTrue(name.hasSuffix(".image"))
     }
+
+    // MARK: - Hotkeys need a real modifier
+
+    func testCapsLockAndFunctionFlagsAreNotHotkeyModifiers() {
+        let flags: NSEvent.ModifierFlags = [.capsLock, .function, .numericPad]
+        let keys = ShortcutKeys(modifiers: flags.rawValue, keyCode: UInt16(kVK_ANSI_A))
+        XCTAssertTrue(keys.menuModifierFlags.isEmpty)
+
+        let withCommand = ShortcutKeys(
+            modifiers: flags.union(.command).rawValue,
+            keyCode: UInt16(kVK_ANSI_A)
+        )
+        XCTAssertEqual(withCommand.menuModifierFlags, .command)
+    }
+
+    func testBareKeyIsNeverRegisteredAsAGlobalHotkey() {
+        let deviceID = "hotkey-test-\(UUID().uuidString)"
+        defer { HotkeyManager.shared.unregister(deviceID: deviceID) }
+        let bareA = ShortcutKeys(
+            modifiers: NSEvent.ModifierFlags.capsLock.rawValue,
+            keyCode: UInt16(kVK_ANSI_A)
+        )
+
+        let result = HotkeyManager.shared.register(deviceID: deviceID, keys: bareA)
+
+        XCTAssertEqual(result.failure, .missingModifier)
+        XCTAssertEqual(HotkeyManager.shared.registrationFailures[deviceID], .missingModifier)
+    }
+
+    // MARK: - Artwork lookups only accept the app that was asked for
+
+    func testArtworkLookupPrefersMatchingBundleID() throws {
+        let data = try JSONSerialization.data(withJSONObject: ["results": [
+            ["bundleId": "com.other.app", "trackName": "Other", "artworkUrl512": "https://example.com/other.png"],
+            ["bundleId": "com.example.tv", "trackName": "Example", "artworkUrl512": "https://example.com/right.png"],
+        ]])
+        let url = AppArtworkFallbackFetcher.matchingArtworkURL(in: data, bundleID: "com.example.tv", name: "Example")
+        XCTAssertEqual(url?.absoluteString, "https://example.com/right.png")
+    }
+
+    func testArtworkLookupIgnoresADifferentApp() throws {
+        let data = try JSONSerialization.data(withJSONObject: ["results": [
+            ["bundleId": "com.unrelated", "trackName": "Example TV Guide Pro", "artworkUrl512": "https://example.com/wrong.png"],
+        ]])
+        XCTAssertNil(AppArtworkFallbackFetcher.matchingArtworkURL(in: data, bundleID: "com.vendor.tvos", name: "Example TV"))
+    }
+}
+
+private extension Result {
+    var failure: Failure? {
+        if case .failure(let error) = self { return error }
+        return nil
+    }
 }
