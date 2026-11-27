@@ -14,6 +14,7 @@ The fork histories share the older work. The fork's macOS `origin/modern` and HI
 - `2065649` gates the D-pad scroll monitor to the Remote tab. The HIG branch still installs a global scroll monitor while the remote view stays in the Apps layout, so this behavior should be ported with the current `DPadSwipeCapture` API. The upstream patch's `isEnabled` gate and `end()` on disable are the right shape.
 - `1c0b89d` brings an already-open panel to the active Space. The HIG branch lacks `.moveToActiveSpace` and returns from `showPanel()` when a panel already exists, so switching Spaces or opening a device from the menu can leave the panel out of view. Port the behavior into `KeyablePanel` and keep the HIG positioning code.
 - `6da7deb` fixes switching between Apple TVs while the panel is open. The HIG branch still keys saved positions, hotkey toggles, and the panel identity from `panelDeviceID` without updating it when the manager changes devices. Port the small state-machine idea and its tests rather than the upstream `RemoteWindow` type wholesale.
+- `7156998` keeps the PIN menu item and spinner alive after submit. The release branch now retains the `PairingMenuItem` for the duration of the pairing state and locks its four digits until the fresh-connection verification completes. This is a focused adaptation of the upstream fix and preserves the HIG menu and left-click routing.
 
 ### Coordinated changes
 

@@ -11,7 +11,7 @@ This Mac has Command Line Tools and no Xcode. The fork's GitHub Actions workflow
 - The header contains the device name, keyboard and power as 30 pt glass circles. Panel options are in `PanelOptionsMenu` and mirrored in the status menu. The close and ellipsis buttons and the “Try Itsyhome” item are removed.
 - Review fixes from `fix/review-findings-modern` and `fix/review-findings-dev`, including pairing migration, safe hotkey handling, bounded retries, malformed-input checks and `Pairing.forget`.
 - Core upstream behavior ported selectively. Press-and-hold, Local Network denial reporting and fresh-connection pair verification are included with a session and cancellation guard.
-- App upstream behavior ported selectively. D-pad swipe capture is Remote-tab-only, an open panel follows the active Space, and switching devices updates panel state and saved per-device settings.
+- App upstream behavior ported selectively. D-pad swipe capture is Remote-tab-only, an open panel follows the active Space, switching devices updates panel state and saved per-device settings, and PIN entry stays visible with a spinner while tvOS confirms a submitted code.
 - The 0.3-second app polling loop is replaced with Observation tracking. Incoming Companion and DataStream frame sizes are bounded. MRP reports connected only after its data channel is ready. Keychain saves update existing records without deleting the previous credential first. Companion response handlers expire, and App Store icon downloads validate HTTP status and image data.
 - The stray `docs/superpowers/plans/2026-11-27-status-menu-interaction.md` file is deleted.
 
