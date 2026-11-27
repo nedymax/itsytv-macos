@@ -8,22 +8,22 @@ import SwiftUI
 struct ComposeAwareTextField: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String = ""
+    var accessibilityLabel: String = ""
     var usesSearchField = false
     var requestsInitialFocus = false
+    /// Set to true to move keyboard focus into the field; reset once handled.
+    var focusRequest: Binding<Bool>?
     var onCommittedTextChange: (String) -> Void
     var onSubmit: () -> Void
 
     func makeNSView(context: Context) -> NSTextField {
         let field: NSTextField = usesSearchField ? NSSearchField() : NSTextField()
         field.stringValue = text
-        if !placeholder.isEmpty {
-            field.placeholderAttributedString = NSAttributedString(
-                string: placeholder,
-                attributes: [
-                    .foregroundColor: NSColor.tertiaryLabelColor,
-                    .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium),
-                ]
-            )
+        // A plain placeholder string picks up the system placeholder color,
+        // which adapts to Increase Contrast and the current appearance.
+        field.placeholderString = placeholder.isEmpty ? nil : placeholder
+        if !accessibilityLabel.isEmpty {
+            field.setAccessibilityLabel(accessibilityLabel)
         }
         field.isBordered = true
         field.isBezeled = true
@@ -33,16 +33,24 @@ struct ComposeAwareTextField: NSViewRepresentable {
         field.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         field.cell?.lineBreakMode = .byTruncatingTail
         field.delegate = context.coordinator
-        if requestsInitialFocus {
-            DispatchQueue.main.async {
-                NSApp.activate(ignoringOtherApps: true)
-                field.window?.makeFirstResponder(field)
-            }
+        if requestsInitialFocus || focusRequest?.wrappedValue == true {
+            focus(field)
         }
         return field
     }
 
+    private func focus(_ field: NSTextField) {
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            field.window?.makeFirstResponder(field)
+            focusRequest?.wrappedValue = false
+        }
+    }
+
     func updateNSView(_ nsView: NSTextField, context: Context) {
+        if focusRequest?.wrappedValue == true {
+            focus(nsView)
+        }
         // Only update if the field is not currently being edited (avoid fighting the user)
         guard nsView.currentEditor() == nil else { return }
         if nsView.stringValue != text {

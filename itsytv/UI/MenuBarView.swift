@@ -9,11 +9,14 @@ enum RemoteTab: String, CaseIterable {
 
 struct RemoteControlView: View {
     @Environment(AppleTVManager.self) private var manager
-    let onDismiss: () -> Void
+    let onUnpair: () -> Void
     @State private var selectedTab: RemoteTab = .remote
+    @State private var showingShortcutRecorder = false
+    @State private var currentShortcut: ShortcutKeys?
     @State private var showingKeyboard = false
     @State private var keyboardText = ""
     @State private var appSearchText = ""
+    @State private var appSearchFocusRequested = false
     @State private var showUnpairHint = false
     @AppStorage("showAppsSearch") private var showAppsSearch = false
 
@@ -21,25 +24,52 @@ struct RemoteControlView: View {
         manager.connectionStatus == .connected
     }
 
+    private var isConnecting: Bool {
+        if case .connecting = manager.connectionStatus { return true }
+        return false
+    }
+
     var body: some View {
-        VStack(spacing: 6) {
-            // Header — always interactive
-            HStack(spacing: 4) {
+        VStack(spacing: 8) {
+            // Header — always interactive. Options live in the context menu;
+            // the panel closes on an outside click or ⌘W.
+            HStack(spacing: 8) {
                 Text(manager.connectedDeviceName ?? "Apple TV")
-                    .font(.subheadline)
+                    .font(.headline)
                     .lineLimit(1)
-                    .padding(.leading, 4)
-                Spacer()
-                PanelMenuButton(deviceID: manager.connectedDeviceID ?? "") {
-                    if let deviceID = manager.connectedDeviceID {
-                        KeychainStorage.delete(for: deviceID)
-                    }
-                    manager.disconnect()
+                    .help(manager.connectedDeviceName ?? "Apple TV")
+                if isConnecting {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Connecting")
                 }
-                PanelCloseButton(action: onDismiss)
+                Spacer(minLength: 0)
+                Button(action: toggleKeyboard) {
+                    Image(systemName: "keyboard")
+                }
+                .buttonStyle(HeaderButtonStyle())
+                .disabled(!isConnected)
+                .help(showingKeyboard ? "Hide text entry (⌘K)" : "Type on Apple TV (⌘K)")
+                .accessibilityLabel(showingKeyboard ? "Hide Apple TV text entry" : "Type on Apple TV")
+
+                // Power button (Control Center)
+                PowerButton {
+                    manager.pressButton(.pageDown)
+                } onLongPress: {
+                    manager.pressButton(.pageDown, action: .hold)
+                }
+                .disabled(!isConnected)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
+            .padding(.horizontal, RemoteLayout.gutter)
+            .padding(.top, RemoteLayout.gutter)
+            .popover(isPresented: $showingShortcutRecorder, arrowEdge: .bottom) {
+                if let deviceID = manager.connectedDeviceID {
+                    ShortcutRecorderView(deviceID: deviceID) { keys in
+                        currentShortcut = keys
+                        showingShortcutRecorder = false
+                    }
+                }
+            }
 
             // "Taking too long?" unpair hint
             if showUnpairHint && !isConnected {
@@ -47,15 +77,8 @@ struct RemoteControlView: View {
                     Text("Taking too long?")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Button("Unpair this Apple TV") {
-                        if let deviceID = manager.connectedDeviceID {
-                            KeychainStorage.delete(for: deviceID)
-                        }
-                        manager.disconnect()
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .buttonStyle(.plain)
+                    Button("Unpair This Apple TV…", role: .destructive, action: onUnpair)
+                        .controlSize(.small)
                 }
                 .transition(.opacity)
                 .padding(.bottom, 4)
@@ -66,17 +89,18 @@ struct RemoteControlView: View {
                 // Tab picker
                 NativeSegmentPicker(
                     selection: $selectedTab,
-                    options: RemoteTab.allCases.map { ($0, $0.rawValue) }
+                    options: RemoteTab.allCases.map { ($0, $0.rawValue) },
+                    toolTips: ["Show remote controls", "Show apps installed on this Apple TV"]
                 )
-                .frame(height: 48)
-                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .padding(.horizontal, RemoteLayout.gutter)
 
                 // Keyboard text input (pushes content down when visible)
                 if showingKeyboard && selectedTab == .remote {
                     ComposeAwareTextField(
                         text: $keyboardText,
-                        placeholder: "Type to search...",
-                        usesSearchField: true,
+                        placeholder: "Type on Apple TV",
+                        accessibilityLabel: "Apple TV text entry",
                         requestsInitialFocus: true,
                         onCommittedTextChange: { committed in
                             manager.updateRemoteText(committed)
@@ -87,14 +111,14 @@ struct RemoteControlView: View {
                             manager.resetTextInputState()
                         }
                     )
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, RemoteLayout.gutter)
                 }
 
                 // Content — remote is always rendered to maintain size
                 ZStack(alignment: .top) {
                     ZStack {
                         // Remote always rendered (hidden when on apps to keep size)
-                        VStack(spacing: 10) {
+                        VStack(spacing: 0) {
                             RemoteTabContent()
                             NowPlayingBar()
                         }
@@ -103,63 +127,51 @@ struct RemoteControlView: View {
 
                         // Apps overlaid on top when selected
                         if selectedTab == .apps {
-                            AppGridView(searchText: $appSearchText)
+                            AppGridView(searchText: $appSearchText, searchFocusRequested: $appSearchFocusRequested)
                                 .transition(.identity)
                         }
                     }
                     .animation(nil, value: selectedTab)
-
-                    // Floating buttons over remote content
-                    if selectedTab == .remote {
-                        HStack {
-                            // Keyboard button
-                            Button {
-                                showingKeyboard.toggle()
-                                if !showingKeyboard {
-                                    keyboardText = ""
-                                    manager.resetTextInputState()
-                                }
-                            } label: {
-                                Image(systemName: "keyboard")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .frame(width: 16, height: 16)
-                            }
-                            .nativePanelControlStyle()
-                            .controlSize(.regular)
-                            .frame(width: 32, height: 32)
-                            .help("Show keyboard")
-                            .accessibilityLabel("Show Apple TV keyboard")
-
-                            Spacer()
-
-                            // Power button (Control Center)
-                            PowerButton {
-                                manager.pressButton(.pageDown)
-                            } onLongPress: {
-                                manager.pressButton(.pageDown, action: .hold)
-                            }
-                        }
-                        // Native circular glass draws slightly outside its layout
-                        // frame. Compensate so the visible bezels align with the
-                        // segmented control above, whose content inset is 12 pt.
-                        .padding(.horizontal, 16)
-                    }
                 }
             }
             .opacity(isConnected ? 1 : 0.4)
             .allowsHitTesting(isConnected)
         }
-        .onChange(of: manager.keyboardToggleCounter) { _, _ in
-            showingKeyboard.toggle()
-            if !showingKeyboard {
-                keyboardText = ""
-                manager.resetTextInputState()
+        .contextMenu {
+            PanelOptionsMenu(
+                deviceID: manager.connectedDeviceID,
+                currentShortcut: $currentShortcut,
+                onAssignShortcut: { showingShortcutRecorder = true },
+                onUnpair: onUnpair
+            )
+        }
+        .onAppear {
+            if let deviceID = manager.connectedDeviceID {
+                currentShortcut = HotkeyStorage.load(deviceID: deviceID)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showShortcutRecorder)) { _ in
+            if let deviceID = manager.connectedDeviceID {
+                currentShortcut = HotkeyStorage.load(deviceID: deviceID)
+                showingShortcutRecorder = true
+            }
+        }
+        .onChange(of: manager.keyboardToggleCounter) { _, _ in
+            toggleKeyboard()
         }
         .onChange(of: showAppsSearch) { _, show in
             if show {
                 selectedTab = .apps
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .focusAppSearch)) { _ in
+            guard isConnected else { return }
+            showAppsSearch = true
+            selectedTab = .apps
+            appSearchFocusRequested = true
+        }
+        .onChange(of: selectedTab) { _, tab in
+            if tab != .apps { appSearchFocusRequested = false }
         }
         .onChange(of: manager.connectionStatus) { _, status in
             if status == .connected {
@@ -173,6 +185,18 @@ struct RemoteControlView: View {
             // `onChange` never sees that initial value — arm the hint here too so
             // a stuck connection reliably surfaces the unpair option.
             if !isConnected { scheduleUnpairHint() }
+        }
+    }
+
+    /// Text entry belongs to the Remote tab, so opening it from Apps switches tabs.
+    private func toggleKeyboard() {
+        if !showingKeyboard && selectedTab != .remote {
+            selectedTab = .remote
+        }
+        showingKeyboard.toggle()
+        if !showingKeyboard {
+            keyboardText = ""
+            manager.resetTextInputState()
         }
     }
 
@@ -244,33 +268,46 @@ struct NowPlayingBar: View {
 
             // Controls — use HID button presses (not MRP commands) for play/pause
             // because apps like YouTube ignore MRP SendCommandMessage.
-            HStack(spacing: 28) {
+            // Each glyph sits in a 28 pt hit region (the macOS default control size).
+            HStack(spacing: 24) {
                 Button {
                     mrp.sendCommand(.previousTrack)
                 } label: {
                     Image(systemName: "backward.fill")
                         .font(.system(size: 18))
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!hasContent || !mrp.supportedCommands.contains(.previousTrack))
+                .help("Go to previous track")
+                .accessibilityLabel("Previous track")
 
                 Button {
                     manager.pressButton(.playPause)
                 } label: {
                     Image(systemName: np?.isPlaying == true ? "pause.fill" : "play.fill")
                         .font(.system(size: 22))
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!hasContent)
+                .help(np?.isPlaying == true ? "Pause" : "Play")
+                .accessibilityLabel(np?.isPlaying == true ? "Pause" : "Play")
 
                 Button {
                     mrp.sendCommand(.nextTrack)
                 } label: {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 18))
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!hasContent || !mrp.supportedCommands.contains(.nextTrack))
+                .help("Go to next track")
+                .accessibilityLabel("Next track")
             }
             .foregroundStyle(.secondary)
 
@@ -282,7 +319,7 @@ struct NowPlayingBar: View {
             )
             .opacity(hasContent && (np?.duration ?? 0) > 0 ? 1 : 0.3)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, RemoteLayout.gutter)
                 .padding(.bottom, 16)
             }
         }
@@ -386,27 +423,41 @@ struct NowPlayingProgress: View {
                         .onEnded { value in
                             guard duration > 0 else { return }
                             let fraction = max(0, min(1, value.location.x / geo.size.width))
-                            let position = fraction * duration
-                            onSeek?(position)
-                            currentTime = position
-                            pendingSeekTarget = position
-                            pendingSeekDeadline = Date().addingTimeInterval(5)
-                            isSeeking = false
+                            commitSeek(to: fraction * duration)
                         }
                 )
             }
             .frame(height: 20)
+            .accessibilityElement()
+            .accessibilityLabel("Playback position")
+            .accessibilityValue("\(formatTime(displayTime)) of \(formatTime(duration))")
+            .accessibilityAdjustableAction { direction in
+                guard duration > 0 else { return }
+                switch direction {
+                case .increment: commitSeek(to: min(duration, displayTime + 10))
+                case .decrement: commitSeek(to: max(0, displayTime - 10))
+                @unknown default: break
+                }
+            }
 
+            // 10 pt is the minimum legible text size on macOS.
             HStack {
                 Text(formatTime(displayTime))
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
                 Spacer()
-                Text(showRemainingTime ? "-\(formatTime(duration - displayTime))" : formatTime(duration))
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .onTapGesture { showRemainingTime.toggle() }
+                Button {
+                    showRemainingTime.toggle()
+                } label: {
+                    Text(showRemainingTime ? "-\(formatTime(duration - displayTime))" : formatTime(duration))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(showRemainingTime ? "Show total duration" : "Show remaining time")
+                .accessibilityLabel(showRemainingTime ? "Time remaining" : "Duration")
+                .accessibilityValue(formatTime(showRemainingTime ? duration - displayTime : duration))
             }
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.secondary)
         }
         .onAppear { currentTime = nowPlaying?.currentPosition ?? 0 }
         .onReceive(timer) { _ in
@@ -430,6 +481,14 @@ struct NowPlayingProgress: View {
         }
     }
 
+    private func commitSeek(to position: TimeInterval) {
+        onSeek?(position)
+        currentTime = position
+        pendingSeekTarget = position
+        pendingSeekDeadline = Date().addingTimeInterval(5)
+        isSeeking = false
+    }
+
     private func formatTime(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds))
         let m = total / 60
@@ -438,32 +497,50 @@ struct NowPlayingProgress: View {
     }
 }
 
+/// Geometry of the remote panel. The clickpad, buttons and their spacing are
+/// measured from the Siri Remote (2nd generation and later) and scaled so the
+/// clickpad is 150 pt; at that scale its buttons are 60 pt.
+enum RemoteLayout {
+    /// Shared inset from the panel edge for the title, tabs, fields, tiles and Now Playing.
+    static let gutter: CGFloat = 12
+    static let clickpad: CGFloat = 150
+    /// Select is 56% of the clickpad's diameter.
+    static let selectRatio: CGFloat = 0.56
+    /// Distance from the clickpad's rim to the centre of each direction dot.
+    static let dotInset: CGFloat = 9
+    static let button: CGFloat = 60
+    static let buttonGap: CGFloat = 12
+    /// The clickpad sits closer to Back/TV than the button rows sit to each other.
+    static let clickpadToButtons: CGFloat = 6
+    /// Keyboard and power in the header: 30 pt, the size of Messages' title-bar buttons.
+    static let headerButton: CGFloat = 30
+}
+
 struct RemoteTabContent: View {
     @Environment(AppleTVManager.self) private var manager
-    private let padding: CGFloat = 8
-    private let buttonSize: CGFloat = 60
-    private let buttonGap: CGFloat = 12
+    private let buttonSize = RemoteLayout.button
+    private let buttonGap = RemoteLayout.buttonGap
 
     var body: some View {
-        let dpadSize: CGFloat = 150
-
-        VStack(spacing: 4) {
+        VStack(spacing: RemoteLayout.clickpadToButtons) {
             // D-pad
-            DPadView(onPress: { button, action in manager.pressButton(button, action: action) }, size: dpadSize)
-                .padding(.top, 15)
+            DPadView(onPress: { button, action in manager.pressButton(button, action: action) }, size: RemoteLayout.clickpad)
+                // With the tab control's 4 pt frame inset and the 6 pt stack spacing,
+                // this leaves 16 pt between the tabs and the clickpad.
+                .padding(.top, 6)
 
             // Buttons matching Apple TV remote layout
             VStack(spacing: buttonGap) {
                 // Row 1: Back + TV/Home
                 HStack(spacing: buttonGap) {
-                    RemoteCircleButton(symbolName: "chevron.backward", accessibilityLabel: "Back", button: .menu, shortcut: "Esc", size: buttonSize) { action in
+                    RemoteCircleButton(symbolName: "chevron.backward", accessibilityLabel: "Back", button: .menu, help: "Go back (Esc); hold for Home Screen", size: buttonSize) { action in
                         if action == .hold {
                             manager.pressButton(.home)
                         } else {
                             manager.pressButton(.menu, action: action)
                         }
                     }
-                    RemoteCircleButton(symbolName: "tv", accessibilityLabel: "TV Home", button: .home, shortcut: "⌫", size: buttonSize) { action in
+                    RemoteCircleButton(symbolName: "tv", accessibilityLabel: "TV Home", button: .home, help: "Go to TV app or Home Screen (⌫)", size: buttonSize) { action in
                         manager.pressButton(.home, action: action)
                     }
                 }
@@ -471,15 +548,15 @@ struct RemoteTabContent: View {
                 // Rows 2-3: Play/Pause + Mute left, Volume pill right
                 HStack(alignment: .top, spacing: buttonGap) {
                     VStack(spacing: buttonGap) {
-                        RemoteCircleButton(symbolName: "playpause", accessibilityLabel: "Play or pause", button: .playPause, shortcut: "Space", size: buttonSize) { action in
+                        RemoteCircleButton(symbolName: "playpause", accessibilityLabel: "Play or pause", button: .playPause, help: "Play or pause (Space)", size: buttonSize) { action in
                             manager.pressButton(.playPause, action: action)
                         }
-                        RemoteCircleButton(symbolName: "speaker.slash", accessibilityLabel: "Mute", button: .siri, shortcut: "⌘⇧M", size: buttonSize) { action in
+                        RemoteCircleButton(symbolName: "speaker.slash", accessibilityLabel: "Mute", button: .siri, help: "Mute or unmute (⇧⌘M)", size: buttonSize) { action in
                             guard action == .click else { return }
                             manager.toggleMute()
                         }
                         // TODO: Keyboard button – decide on placement
-                        // RemoteCircleButton(symbolName: "keyboard", accessibilityLabel: "Keyboard", button: .siri, shortcut: "⌘K", size: buttonSize) { action in
+                        // RemoteCircleButton(symbolName: "keyboard", accessibilityLabel: "Keyboard", button: .siri, help: "Type on Apple TV (⌘K)", size: buttonSize) { action in
                         //     guard action == .click else { return }
                         //     showingKeyboard.toggle()
                         //     if !showingKeyboard {
@@ -499,14 +576,14 @@ struct RemoteTabContent: View {
             }
 
         }
-        .padding(.horizontal, padding)
-        .padding(.bottom, 22)
+        .padding(.bottom, 16)
     }
 }
 
 
 struct AppGridView: View {
     @Binding var searchText: String
+    @Binding var searchFocusRequested: Bool
     @AppStorage("showAppsSearch") private var showAppsSearch = false
     @Environment(AppleTVManager.self) private var manager
     @Environment(AppIconLoader.self) private var iconLoader
@@ -541,27 +618,30 @@ struct AppGridView: View {
             } else {
                 VStack(spacing: 8) {
                     ProgressView()
-                    Text("Loading apps...")
+                    Text("Loading apps…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
-            VStack(spacing: 8) {
+            VStack(spacing: 12) {
                 if showAppsSearch {
                     ComposeAwareTextField(
                         text: $searchText,
-                        placeholder: "Search apps...",
+                        placeholder: "Search",
+                        accessibilityLabel: "Search apps",
                         usesSearchField: true,
+                        focusRequest: $searchFocusRequested,
                         onCommittedTextChange: { _ in },
                         onSubmit: { }
                     )
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, RemoteLayout.gutter)
                 }
 
             ScrollView {
-                LazyVGrid(columns: columns, spacing: 8) {
+                // 12 pt between rows keeps each name grouped with its own tile.
+                LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(filteredApps, id: \.bundleID) { app in
                         appView(for: app)
                             .opacity(draggingBundleID == app.bundleID ? 0.5 : 1)
@@ -581,7 +661,7 @@ struct AppGridView: View {
                             .background(WindowDragBlocker())
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, RemoteLayout.gutter)
                 .padding(.bottom, 10)
             }
             .onAppear {
@@ -642,13 +722,23 @@ private struct AppReorderDropDelegate: DropDelegate {
     func dropExited(info: DropInfo) {}
 }
 
+/// Press feedback for the artwork tiles in the Apps grid.
+private struct AppTileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 struct AppButton: View {
     let name: String
     let icon: NSImage?
     let action: () -> Void
 
-    private let iconHeight: CGFloat = 42
-    private let cornerRadius: CGFloat = 10
+    private let iconHeight: CGFloat = 43
+    private let cornerRadius: CGFloat = 8
 
     var body: some View {
         Button(action: action) {
@@ -680,7 +770,8 @@ struct AppButton: View {
                     .truncationMode(.tail)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppTileButtonStyle())
+        .help("Open \(name)")
     }
 }
 
@@ -689,8 +780,8 @@ struct AppleAppButton: View {
     let symbolName: String?
     let action: () -> Void
 
-    private let iconHeight: CGFloat = 42
-    private let cornerRadius: CGFloat = 10
+    private let iconHeight: CGFloat = 43
+    private let cornerRadius: CGFloat = 8
 
     var body: some View {
         Button(action: action) {
@@ -710,7 +801,8 @@ struct AppleAppButton: View {
                     .truncationMode(.tail)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppTileButtonStyle())
+        .help("Open \(name)")
     }
 }
 
@@ -782,6 +874,128 @@ private class RemoteButtonGestureNSView: NSView {
             holdTimer = nil
             onPressingChanged?(false)
         }
+    }
+}
+
+/// Which clickpad control a point falls on: Select inside the centre circle,
+/// otherwise the 90° wedge it lies in. `point` is top-left based; points outside
+/// the clickpad return nil.
+enum DPadHitRegion {
+    static func button(at point: CGPoint, in size: CGSize, selectRatio: CGFloat) -> CompanionButton? {
+        let dx = point.x - size.width / 2
+        let dy = point.y - size.height / 2
+        let distance = hypot(dx, dy)
+        let radius = min(size.width, size.height) / 2
+        guard distance <= radius else { return nil }
+        if distance <= radius * selectRatio { return .select }
+        if abs(dx) > abs(dy) { return dx > 0 ? .right : .left }
+        return dy > 0 ? .down : .up
+    }
+
+    static func help(for button: CompanionButton) -> String? {
+        switch button {
+        case .select: "Select (Return)"
+        case .up: "Move up (↑)"
+        case .down: "Move down (↓)"
+        case .left: "Move left (←)"
+        case .right: "Move right (→)"
+        default: nil
+        }
+    }
+}
+
+private struct DPadGesture: NSViewRepresentable {
+    let selectRatio: CGFloat
+    let onInput: (CompanionButton, InputAction) -> Void
+    let onPressingChanged: (Bool) -> Void
+
+    func makeNSView(context: Context) -> DPadGestureNSView {
+        let view = DPadGestureNSView()
+        updateNSView(view, context: context)
+        return view
+    }
+
+    func updateNSView(_ nsView: DPadGestureNSView, context: Context) {
+        nsView.selectRatio = selectRatio
+        nsView.onInput = onInput
+        nsView.onPressingChanged = onPressingChanged
+    }
+}
+
+/// Click and hold anywhere on the clickpad, like the hardware: the press goes to
+/// the region under the pointer, and releasing outside that region cancels it.
+private final class DPadGestureNSView: NSView, NSViewToolTipOwner {
+    var selectRatio: CGFloat = RemoteLayout.selectRatio
+    var onInput: ((CompanionButton, InputAction) -> Void)?
+    var onPressingChanged: ((Bool) -> Void)?
+    private var target: CompanionButton?
+    private var holdTimer: Timer?
+    private var holdFired = false
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private func region(at point: NSPoint) -> CompanionButton? {
+        DPadHitRegion.button(at: point, in: bounds.size, selectRatio: selectRatio)
+    }
+
+    private func region(for event: NSEvent) -> CompanionButton? {
+        region(at: convert(event.locationInWindow, from: nil))
+    }
+
+    // The square's corners outside the circle stay transparent to clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let superview, region(at: convert(point, from: superview)) != nil else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        removeAllToolTips()
+        addToolTip(bounds, owner: self, userData: nil)
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        region(at: point).flatMap(DPadHitRegion.help(for:)) ?? ""
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let button = region(for: event) else { return }
+        target = button
+        holdFired = false
+        onPressingChanged?(true)
+        holdTimer?.invalidate()
+        holdTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
+            guard let self, let target = self.target else { return }
+            self.holdFired = true
+            self.onInput?(target, .hold)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard target != nil, region(for: event) != target else { return }
+        cancelPress()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { cancelPress() }
+        guard let target else { return }
+        let releasedInside = region(for: event) == target
+        guard RemoteButtonTracking.shouldFireClick(holdFired: holdFired, releasedInside: releasedInside) else { return }
+        onInput?(target, .click)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { cancelPress() }
+    }
+
+    private func cancelPress() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+        if target != nil { onPressingChanged?(false) }
+        target = nil
     }
 }
 
@@ -949,61 +1163,35 @@ struct DPadView: View {
 
             // Center select button — larger, subtly distinct from outer ring
             Color.clear
-                .frame(width: size * 0.5, height: size * 0.5)
+                .frame(width: size * RemoteLayout.selectRatio, height: size * RemoteLayout.selectRatio)
                 .remoteControlSurface(
                     color: DS.Colors.remoteButtonCenter,
                     in: Circle()
                 )
-                .overlay(
-                    RemoteButtonGesture(
-                        onInput: { action in press(.select, action) },
-                        onPressingChanged: { isPressed = $0 }
-                    )
-                )
-                .help("Return")
                 .accessibilityElement()
                 .accessibilityLabel("Select")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { press(.select, .click) }
+                .accessibilityAction(named: "Press and hold") { press(.select, .hold) }
 
-            // Direction dots
-            VStack {
-                DPadDot(
-                    accessibilityLabel: "Up",
-                    shortcut: "↑",
-                    onPressingChanged: { isPressed = $0 }
-                ) { action in
-                    press(.up, action)
-                }
-                Spacer()
-                DPadDot(
-                    accessibilityLabel: "Down",
-                    shortcut: "↓",
-                    onPressingChanged: { isPressed = $0 }
-                ) { action in
-                    press(.down, action)
-                }
-            }
-            .frame(height: size)
-            .padding(.vertical, 12)
+            // Direction dots — drawn only; the whole ring is clickable below.
+            let dotOffset = size / 2 - RemoteLayout.dotInset
+            DPadDot(accessibilityLabel: "Up") { press(.up, $0) }
+                .offset(y: -dotOffset)
+            DPadDot(accessibilityLabel: "Down") { press(.down, $0) }
+                .offset(y: dotOffset)
+            DPadDot(accessibilityLabel: "Left") { press(.left, $0) }
+                .offset(x: -dotOffset)
+            DPadDot(accessibilityLabel: "Right") { press(.right, $0) }
+                .offset(x: dotOffset)
 
-            HStack {
-                DPadDot(
-                    accessibilityLabel: "Left",
-                    shortcut: "←",
-                    onPressingChanged: { isPressed = $0 }
-                ) { action in
-                    press(.left, action)
-                }
-                Spacer()
-                DPadDot(
-                    accessibilityLabel: "Right",
-                    shortcut: "→",
-                    onPressingChanged: { isPressed = $0 }
-                ) { action in
-                    press(.right, action)
-                }
-            }
-            .frame(width: size)
-            .padding(.horizontal, 12)
+            // Select in the centre, the ring split into four wedges.
+            DPadGesture(
+                selectRatio: RemoteLayout.selectRatio,
+                onInput: { button, action in press(button, action) },
+                onPressingChanged: { isPressed = $0 }
+            )
+            .frame(width: size, height: size)
 
             Circle()
                 .fill(.white.opacity(
@@ -1034,19 +1222,18 @@ struct DPadView: View {
 
 struct DPadDot: View {
     let accessibilityLabel: String
-    let shortcut: String
-    var onPressingChanged: (Bool) -> Void = { _ in }
     let action: (InputAction) -> Void
 
     var body: some View {
         Circle()
             .fill(Color(nsColor: DS.Colors.remoteButtonForeground))
             .frame(width: 5, height: 5)
-            .frame(width: 30, height: 30)
-            .overlay(RemoteButtonGesture(onInput: action, onPressingChanged: onPressingChanged))
-            .help(shortcut)
+            .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel(Text(accessibilityLabel))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action(.click) }
+            .accessibilityAction(named: "Press and hold") { action(.hold) }
     }
 }
 
@@ -1056,7 +1243,7 @@ struct RemoteCircleButton: View {
     let symbolName: String
     let accessibilityLabel: String
     let button: CompanionButton
-    let shortcut: String
+    let help: String
     let size: CGFloat
     let action: (InputAction) -> Void
     @State private var blinkOpacity: Double = 0
@@ -1090,9 +1277,12 @@ struct RemoteCircleButton: View {
             )
             .animation(.easeOut(duration: 0.12), value: isPressed)
             .animation(.easeOut(duration: 0.12), value: keyboardHighlight.heldButtons)
-            .help(shortcut)
+            .help(help)
             .accessibilityElement()
             .accessibilityLabel(Text(accessibilityLabel))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { press(.click) }
+            .accessibilityAction(named: "Press and hold") { press(.hold) }
             .onChange(of: manager.keyboardBlinkCounter) { _, _ in
                 if manager.keyboardBlinkButton == button { blink() }
             }
@@ -1123,7 +1313,7 @@ struct VolumePill: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(RemoteVolumeButtonStyle())
-            .help("+")
+            .help("Turn volume up (+)")
             .accessibilityLabel("Volume up")
 
             Button(action: { blink(); onDown() }) {
@@ -1134,7 +1324,7 @@ struct VolumePill: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(RemoteVolumeButtonStyle())
-            .help("−")
+            .help("Turn volume down (−)")
             .accessibilityLabel("Volume down")
         }
         .frame(width: width, height: height)
@@ -1163,6 +1353,19 @@ private struct RemoteVolumeButtonStyle: ButtonStyle {
     }
 }
 
+/// The keyboard and power circles in the header.
+private struct HeaderButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .medium))
+            .frame(width: RemoteLayout.headerButton, height: RemoteLayout.headerButton)
+            .contentShape(Circle())
+            .panelCircleSurface()
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 private struct PowerButton: View {
     let onTap: () -> Void
     let onLongPress: () -> Void
@@ -1182,17 +1385,13 @@ private struct PowerButton: View {
             }
         } label: {
             Image(systemName: "power")
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 16, height: 16)
         }
-            .nativePanelControlStyle()
-            .controlSize(.regular)
-            .frame(width: 32, height: 32)
+            .buttonStyle(HeaderButtonStyle())
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
                 didLongPress = true
                 onLongPress()
             })
-            .help("Power")
+            .help("Open Control Center; hold for power controls")
             .accessibilityLabel("Power")
             .accessibilityAction(named: "Open power controls") {
                 onLongPress()
@@ -1203,12 +1402,14 @@ private struct PowerButton: View {
 struct ErrorView: View {
     @Environment(AppleTVManager.self) private var manager
     let message: String
+    let onUnpair: () -> Void
 
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.title)
                 .foregroundStyle(.orange)
+                .accessibilityLabel("Connection error")
             Text(message)
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
@@ -1220,15 +1421,8 @@ struct ErrorView: View {
             // A pair-verify failure means the Apple TV no longer recognizes our
             // credentials (e.g. it was reset). Offer the unpair the message asks
             // for — Dismiss alone would leave the dead pairing in place.
-            Button("Unpair this Apple TV") {
-                if let deviceID = manager.connectedDeviceID {
-                    KeychainStorage.delete(for: deviceID)
-                }
-                manager.disconnect()
-            }
-            .font(.caption)
-            .foregroundStyle(.red)
-            .buttonStyle(.plain)
+            Button("Unpair This Apple TV…", role: .destructive, action: onUnpair)
+                .controlSize(.small)
         }
         .padding(24)
     }

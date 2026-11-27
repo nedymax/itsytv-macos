@@ -123,6 +123,7 @@ extension NSAppearance {
 struct NativeSegmentPicker<T: Hashable>: NSViewRepresentable {
     @Binding var selection: T
     let options: [(T, String)]
+    var toolTips: [String] = []
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -150,6 +151,9 @@ struct NativeSegmentPicker<T: Hashable>: NSViewRepresentable {
         control.selectedSegment = options.firstIndex(where: { $0.0 == selection }) ?? -1
         for (index, option) in options.enumerated() where index < control.segmentCount {
             control.setLabel(option.1, forSegment: index)
+            if index < toolTips.count {
+                control.setToolTip(toolTips[index], forSegment: index)
+            }
         }
     }
 
@@ -196,8 +200,28 @@ extension View {
         modifier(NativePanelControlStyle())
     }
 
+    /// Untinted circular glass, for controls that sit directly on the panel.
+    func panelCircleSurface() -> some View {
+        modifier(PanelCircleSurfaceModifier())
+    }
+
     func remoteControlSurface<S: Shape>(color: NSColor, in shape: S) -> some View {
         modifier(RemoteControlSurfaceModifier(color: Color(nsColor: color), shape: shape))
+    }
+}
+
+private struct PanelCircleSurfaceModifier: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            content.background(Circle().fill(.quaternary))
+        }
+        #else
+        content.background(Circle().fill(.quaternary))
+        #endif
     }
 }
 
