@@ -7,7 +7,7 @@ This Mac has Command Line Tools and no Xcode. The fork's GitHub Actions workflow
 ## What landed
 
 - HIG panel layout and Siri Remote proportions from `ui/hig-conformance` through `f13c500`.
-- Left click toggles the floating remote. Right click opens the context menu. With no paired TV in range, left click falls back to the device menu so pairing remains reachable.
+- Left click toggles the floating remote, brings an open panel back from another Space, and falls back to the device menu when no paired TV is in range. Right click opens the context menu.
 - The header contains the device name, keyboard and power as 30 pt glass circles. Panel options are in `PanelOptionsMenu` and mirrored in the status menu. The close and ellipsis buttons and the “Try Itsyhome” item are removed.
 - Review fixes from `fix/review-findings-modern` and `fix/review-findings-dev`, including pairing migration, safe hotkey handling, bounded retries, malformed-input checks and `Pairing.forget`.
 - Core upstream behavior ported selectively. Press-and-hold, Local Network denial reporting and fresh-connection pair verification are included with a session and cancellation guard.
@@ -38,6 +38,13 @@ swiftc -typecheck -swift-version 5 -enable-bare-slash-regex \
 ```
 
 Repeat the command with `-DAPPSTORE` for the App Store variant.
+
+The app workflow passed on the release branch after the final status-item routing fix.
+
+- Run: https://github.com/nedymax/itsytv-macos/actions/runs/46051770494
+- Artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15225007537 (`Itsytv-macOS-26.tar.gz`)
+
+GitHub currently reports no registered workflows or runs for `nedymax/itsytv-core`, even though `.github/workflows/tests.yml` is present on `main` and `release/2.1`. The core release was therefore verified locally with the native build and stand-in XCTest harness. Re-enable or register Actions for the fork before treating a hosted core result as available.
 
 ## Real-device checklist
 
