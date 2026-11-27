@@ -59,7 +59,7 @@ Six on-screen checks from the design pass are required in the first real build.
 
 Each fixed audit item should also be checked against a real Apple TV.
 
-- Frame bounds. Leave the TV connected while sending normal remote, app-list and now-playing traffic. Confirm that an oversized peer response disconnects cleanly instead of growing memory.
+- Frame bounds. Leave the TV connected while sending normal remote, app-list and now-playing traffic. Confirm that an oversized peer response, including one buffered after a valid frame, disconnects cleanly instead of growing memory.
 - AirPlay request serialization and completion. Open the remote, switch tabs and start or stop playback repeatedly. Confirm requests complete in order and a TV that stops responding recovers within the timeout.
 - MRP readiness and stale callbacks. Use the remote immediately during MRP setup, disconnect, reconnect and switch TVs. Confirm commands never go to the previous tunnel.
 - Companion response expiry. Start text entry and app-list requests, turn the TV off, wait past the timeout, reconnect and confirm stale callbacks do not fire.
