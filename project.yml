@@ -24,7 +24,7 @@ settings:
 packages:
   ItsytvCore:
     url: https://github.com/nedymax/itsytv-core.git
-    branch: dev
+    branch: release/2.1
 
 schemes:
   itsytv:

@@ -1,80 +1,76 @@
-# Handoff: HIG / layout pass on the remote panel
+# Handoff: release/2.1 integration
 
-Branch `ui/hig-conformance`, based on `origin/modern` (v2.0, the Liquid Glass UI the user actually runs). Worktree: `/Users/max/ATV_Remote/itsytv-macos-hig`. Committed locally, **not pushed**. Nothing here has been built with Xcode or seen on screen.
+`release/2.1` is based on `origin/modern` v2.0 in `/Users/max/ATV_Remote/itsytv-macos-hig`. The app dependency points to `nedymax/itsytv-core` branch `release/2.1` in `project.yml`. The core release branch is based on `origin/dev` in `/Users/max/ATV_Remote/itsytv-core-dev-fixes`.
 
-## Repo map (read this first)
+This Mac has Command Line Tools and no Xcode. The fork's GitHub Actions workflows are the source of a runnable app build. The local checkouts `itsytv-macos` and `itsytv-core` on `fix/review-findings` are old `main`-line review work and are not part of this release.
 
-| Where | Branch | What |
-|---|---|---|
-| `itsytv-macos` (fork `nedymax/itsytv-macos`) `main` | — | 1.6.0, upstream design. **Not** what the user runs. |
-| `origin/modern` | tag `v2.0` | The shipped v2.0 UI. Base for all UI work. |
-| `origin/NSP` | — | Experiment: remote hosted in an `NSPopover`. |
-| `itsytv-macos-hig` | `ui/hig-conformance` | **This work.** |
-| `itsytv-macos-modern-fixes` | `fix/review-findings-modern` | Another session's review fixes (ISSUES.md items) off `modern`. **Uncommitted.** |
-| `itsytv-macos` | `fix/review-findings` | Same review fixes, shaped for `main`. Uncommitted. |
-| `itsytv-core-dev-fixes` / `itsytv-core` | `fix/review-findings-dev` / `fix/review-findings` | Core review fixes. Uncommitted. |
+## What landed
 
-`modern` depends on `nedymax/itsytv-core` **branch `dev` by URL** (see `project.yml`), not on the local `../itsytv-core` checkout. The review-fix app branch uses new core API (`AppleTVManager.onDeviceIdentifierChanged`), so it only builds in CI after the core fixes land on `dev`.
+- HIG panel layout and Siri Remote proportions from `ui/hig-conformance` through `f13c500`.
+- Left click toggles the floating remote. Right click opens the context menu. With no paired TV in range, left click falls back to the device menu so pairing remains reachable.
+- The header contains the device name, keyboard and power as 30 pt glass circles. Panel options are in `PanelOptionsMenu` and mirrored in the status menu. The close and ellipsis buttons and the “Try Itsyhome” item are removed.
+- Review fixes from `fix/review-findings-modern` and `fix/review-findings-dev`, including pairing migration, safe hotkey handling, bounded retries, malformed-input checks and `Pairing.forget`.
+- Core upstream behavior ported selectively. Press-and-hold, Local Network denial reporting and fresh-connection pair verification are included with a session and cancellation guard.
+- App upstream behavior ported selectively. D-pad swipe capture is Remote-tab-only, an open panel follows the active Space, and switching devices updates panel state and saved per-device settings.
+- The 0.3-second app polling loop is replaced with Observation tracking. Incoming Companion and DataStream frame sizes are bounded. MRP reports connected only after its data channel is ready. Keychain saves update existing records without deleting the previous credential first. Companion response handlers expire, and App Store icon downloads validate HTTP status and image data.
+- The stray `docs/superpowers/plans/2026-11-27-status-menu-interaction.md` file is deleted.
 
-**Merge conflict ahead:** `fix/review-findings-modern` and this branch both rewrite the panel header, the "Taking too long?" unpair hint, `ErrorView`, the old `PanelMenuButton`, `DPadView` and parts of `RemoteTabContent` in `MenuBarView.swift` / `AppController.swift`. Expect to hand-merge; keep this branch's layout and that branch's behaviour fixes.
+The upstream click-outside preference is skipped because the required behavior is left-click toggling the remote. Artwork toggles, menu-bar icon changes, release and version bumps and unrelated documentation are also skipped. The native `NSPopover` experiment remains evaluation material only.
 
-## Building and checking without Xcode
+## Verification without Xcode
 
-This Mac has Command Line Tools only: no `xcodebuild`, `swift test` fails, the macOS 27 SDK can't compile SwiftUI (`@State` macro plugin ships with Xcode). Real builds come from the fork's GitHub Actions (`.github/workflows/macos.yml`, macos-26 runner, XcodeGen).
-
-Type-check recipe:
+Core was built with the native SwiftPM command below.
 
 ```bash
-git -C ../itsytv-core archive origin/dev | tar -x -C /tmp/core-dev
-cd /tmp/core-dev && swift build --build-system native --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk --build-path .build-265
-cd <worktree> && swiftc -typecheck -swift-version 5 -enable-bare-slash-regex [-DAPPSTORE] \
-  -target arm64-apple-macos14.0 -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
-  -I /tmp/core-dev/.build-265/debug/Modules -parse-as-library $(find itsytv -name '*.swift')
+swift build --build-system native --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 ```
 
-Both variants (with and without `-DAPPSTORE`) type-check clean at this commit. `itsytvTests/DPadHitRegionTests.swift` is new; its logic was run locally against a stand-in `CompanionButton`, the real test only runs in CI.
+The complete core test list passed through the stand-in XCTest harness described in `/Users/max/.claude/projects/-Users-max-ATV-Remote/memory/build-and-test-without-xcode.md`. `swift test` itself cannot run on this host because XCTest is unavailable in the Command Line Tools toolchain.
 
-## What changed
+The app and app-test sources type-check with and without `-DAPPSTORE` against the release core module using the recipe below. Both passes emit only the existing Combine visibility warning for the one-second now-playing timer. XcodeGen generation, focused `RemoteWindow` executable checks and source parsing passed locally. A complete Xcode build and XCTest run require the GitHub Actions runner.
 
-**Layout (`MenuBarView.swift`, `RemoteLayout` enum)**
-- Remote tab geometry is measured from the physical Siri Remote, scaled so the clickpad is 150 pt: buttons 60, gaps 12, button group inset ~9 from the clickpad edges, clickpad 6 pt above Back/TV, Select 56 % of the clickpad, direction dots 9 pt inside the rim.
-- Fixed an overflow: the direction-dot stacks padded *outside* their frame, making the remote content 190 pt wide in a 176 pt panel and shifting every inset by 7 pt.
-- Everything else (title, tabs, text entry, app search, tiles, Now Playing) on a 12 pt gutter. Title 13 pt semibold. App tiles 72×43, radius 8, 12 pt row gap.
-- Header: device name, then **keyboard and power** as 30 pt untinted glass circles (Messages' title-bar button size), 8 pt apart. **No close button, no "…" button.**
-- Clickpad 16 pt below the tabs (the tab control's frame is 32 pt high around a ~24 pt visible control).
+```bash
+swiftc -typecheck -swift-version 5 -enable-bare-slash-regex \
+  -target arm64-apple-macos14.0 \
+  -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
+  -I <release-core-build>/arm64-apple-macosx/debug/Modules \
+  -parse-as-library $(find itsytv -name '*.swift')
+```
 
-**Interaction**
-- Whole clickpad is clickable: centre = Select, ring split into four 90° wedges (`DPadHitRegion`, `DPadGestureNSView`). Per-region tooltips; releasing outside the pressed region cancels; corners outside the circle pass clicks through.
-- Panel options (Always on Top, Show App Search, Assign/Change/Remove Keyboard Shortcut, Unpair…) moved to a **right-click context menu** (`PanelOptionsMenu`), and mirrored in the menu-bar icon's menu while a remote is open (`buildPanelOptions`), because HIG requires context-menu items to also be in the main interface. The shortcut recorder popover is anchored to the header; the status menu opens it via `Notification.Name.showShortcutRecorder`.
-- Unpair from any entry point now asks first (`AppController.confirmAndUnpair`, `NSAlert` raised above the panel's level; resign-key dismissal is suppressed while it is up).
-- ⌘F switches to Apps, shows the search field and focuses it (was: toggled a preference).
-- Keyboard button works from the Apps tab (switches to Remote).
+Repeat the command with `-DAPPSTORE` for the App Store variant.
 
-**HIG copy and accessibility**
-- Title-style menu items with real "…": Launch at Login, Check for Updates…, Quit Itsytv, Always on Top, Show App Search, Assign Keyboard Shortcut… ("hotkey" → "keyboard shortcut").
-- Status-menu icons removed from the settings group (no symbol fit; HIG says all or none per group).
-- Remote buttons, D-pad regions and Select are VoiceOver buttons with "Press and hold" actions; tooltips describe the action plus the key; Now Playing buttons have 28 pt hit regions, labels, tooltips; scrubber is VoiceOver-adjustable (±10 s); time labels 10 pt (macOS minimum).
-- Placeholders use the system placeholder colour; "Type on Apple TV" is a plain text field, app search an `NSSearchField`.
+## Real-device checklist
 
-## User design decisions (treat as fixed)
+Six on-screen checks from the design pass are required in the first real build.
 
-- **The Siri Remote hardware is the reference** for the remote tab. Measure it before changing proportions; grid/gutter rules apply only to app chrome.
-- **Glass on glass is fine** (Apple's Find My does it). Don't propose replacing the remote buttons' glass with solid fills.
-- Header = name + keyboard + power; options live in the context menu; no close / "…" buttons.
-- The user judges against Apple's shipped apps (Messages, Find My) at real pixel sizes; screenshots are at 2× (48 px = 24 pt).
+1. Check whether the tab control is clipped inside its 32 pt frame.
+2. Check the size and appearance of the 30 pt keyboard and power glass circles.
+3. Right-click over the remote buttons and clickpad and confirm that `PanelOptionsMenu` opens.
+4. Enable **Always on Top**, click outside the panel and confirm that the panel closes.
+5. Open the status-menu options while the remote is open, launch the shortcut recorder and confirm its anchor and save or remove behavior.
+6. Open Unpair, confirm that the alert is above the status-bar-level panel, then cancel and confirm that the remote returns.
 
-## Unverified — check in the first real build
+Each fixed audit item should also be checked against a real Apple TV.
 
-1. Tab control in a 32 pt frame: clipped? (Raise to 36 if so.)
-2. 30 pt header circles: size and look of `glassEffect(.regular.interactive(), in: Circle())`.
-3. Right-click over the remote buttons/clickpad (AppKit gesture views) reaches the SwiftUI `.contextMenu`.
-4. Panel closes on an outside click with **Always on Top** on (code says yes: `windowDidResignKey` dismisses unconditionally).
-5. Shortcut recorder popover from the status menu appears and anchors correctly.
-6. Unpair alert appears above the status-bar-level panel and Cancel returns to the remote.
+- Frame bounds. Leave the TV connected while sending normal remote, app-list and now-playing traffic. Confirm that an oversized peer response disconnects cleanly instead of growing memory.
+- AirPlay request serialization and completion. Open the remote, switch tabs and start or stop playback repeatedly. Confirm requests complete in order and a TV that stops responding recovers within the timeout.
+- MRP readiness and stale callbacks. Use the remote immediately during MRP setup, disconnect, reconnect and switch TVs. Confirm commands never go to the previous tunnel.
+- Companion response expiry. Start text entry and app-list requests, turn the TV off, wait past the timeout, reconnect and confirm stale callbacks do not fire.
+- Pairing save and upsert. Pair a TV, pair again or rename it, and confirm an interrupted save leaves the previous pairing usable.
+- HTTP and binary-input validation. Exercise pair verification, app discovery and now-playing startup. Confirm malformed replies produce an error or reconnect path without a crash.
+- App-icon downloads. Open Apps with a valid network, an HTTP error and a non-image response. Confirm only the matching app image is shown.
+- Playback queue growth. Play a long queue and change tracks repeatedly. Confirm now-playing updates remain responsive and memory does not grow without bound.
+- Launch at Login. Toggle it in the menu, quit and relaunch the app, and confirm the setting persists.
+- Seek timeout. Seek to a position, stop or change tracks before the TV confirms it, and confirm the progress display returns to live playback within five seconds.
+- Version comparison. Install a prerelease and a stable update candidate and confirm update prompts follow semantic version ordering.
+- Status-menu re-entry and click routing. Left-click with an open remote, right-click, switch Spaces and left-click with no TV in range. Confirm each route is deterministic.
+- Unpair and pairing cancellation. Start PIN entry, press Escape or Cancel and confirm the connection returns to the device menu without deleting unrelated pairings.
+- D-pad gesture bounds. Swipe on Apps, outside the clickpad and across its edge. Confirm only Remote-tab swipes send navigation commands.
+- Device switching. Open TV A, activate TV B from the menu or hotkey, switch Spaces and return. Confirm the panel title, shortcut, position and commands follow TV B.
+- Observation-driven state updates. Connect, disconnect, pair, unpair and rediscover a TV. Confirm the menu updates without a periodic polling delay or stale state.
 
-## Open ideas (not done)
+## Native menu migration evaluation
 
-- Clicking the menu-bar icon while the remote is open shows the menu instead of closing the panel; most menu-bar apps toggle.
-- ISSUES.md items are being handled on the review-fix branches above, not here.
+A native `NSPopover` or menu presentation would provide status-item anchoring, native dismissal and animation, better Space behavior and less custom window-management code. It would remove saved coordinates, drag handling, window-level management and much of the outside-click routing.
 
-HIG text source: developer.apple.com is JS-rendered; fetch `https://developer.apple.com/tutorials/data/design/human-interface-guidelines/<page>.json`.
+The remote is taller and more interactive than a conventional menu. A popover cannot remain open while focus moves to another app, removes per-device positions and the current Always on Top option, and complicates text entry, shortcut recording, pairing and alerts. It follows the status item, so notch pressure and menu-bar availability can constrain its size. AppKit gesture views, keyboard routing and context menus would need a new integration test pass. Keep the floating panel for this release. A future spike can host the existing `PanelContentView` in an `NSPopover`, with the floating panel as fallback until those interactions work on a real Xcode build.
