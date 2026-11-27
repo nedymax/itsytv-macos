@@ -35,13 +35,19 @@ enum RemoteKeyboardMapping {
 enum StatusItemClickAction: Equatable {
     case toggleRemote
     case showMenu
+    case bringRemoteForward
 
     static func resolve(
         eventType: NSEvent.EventType?,
-        modifierFlags: NSEvent.ModifierFlags
+        modifierFlags: NSEvent.ModifierFlags,
+        panelIsVisible: Bool = false,
+        panelIsOnActiveSpace: Bool = true
     ) -> Self {
         if eventType == .rightMouseUp || modifierFlags.contains(.control) {
             return .showMenu
+        }
+        if panelIsVisible && !panelIsOnActiveSpace {
+            return .bringRemoteForward
         }
         return .toggleRemote
     }
@@ -225,22 +231,19 @@ final class AppController: NSObject, NSMenuDelegate {
 
     @objc private func statusItemClicked() {
         let event = NSApp.currentEvent
-        let wantsMenu = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
-
-        if !wantsMenu, let panel, !panel.isOnActiveSpace || !panel.isVisible {
-            bringPanelHere()
-            return
-        }
-
-        if !wantsMenu,
-           panel?.isVisible != true,
-           case .disconnected = manager.connectionStatus,
-           let lastID = manager.lastConnectedDeviceID,
-           KeychainStorage.load(for: lastID) != nil,
-           manager.discoveredDevices.contains(where: { $0.id == lastID }) {
-            openRemote(for: lastID)
-        } else {
+        let action = StatusItemClickAction.resolve(
+            eventType: event?.type,
+            modifierFlags: event?.modifierFlags ?? [],
+            panelIsVisible: panel?.isVisible == true,
+            panelIsOnActiveSpace: panel?.isOnActiveSpace ?? true
+        )
+        switch action {
+        case .showMenu:
             showMenu()
+        case .bringRemoteForward:
+            bringPanelHere()
+        case .toggleRemote:
+            toggleRemote()
         }
     }
 

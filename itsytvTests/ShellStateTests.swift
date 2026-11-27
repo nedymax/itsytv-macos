@@ -25,6 +25,18 @@ final class ShellStateTests: XCTestCase {
         )
     }
 
+    func testLeftClickWithRemoteOnAnotherSpaceBringsItForward() {
+        XCTAssertEqual(
+            StatusItemClickAction.resolve(
+                eventType: .leftMouseUp,
+                modifierFlags: [],
+                panelIsVisible: true,
+                panelIsOnActiveSpace: false
+            ),
+            .bringRemoteForward
+        )
+    }
+
     func testEmptyDeviceIDsAreRejectedForHotkeys() {
         XCTAssertFalse(HotkeyStorage.isValidDeviceID(""))
         XCTAssertFalse(HotkeyStorage.isValidDeviceID("   \n"))
