@@ -101,5 +101,5 @@ The follow-up app build passed on GitHub Actions after the release branches were
 
 Core was subsequently tightened for paired-handshake reconnects and is now at `48edfc5`. The final app workflow built against that revision and passed.
 
-- Final run: https://github.com/nedymax/itsytv-macos/actions/runs/46175333870
-- Final artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15275626784 (`Itsytv-macOS-26.tar.gz`)
+- Final run: https://github.com/nedymax/itsytv-macos/actions/runs/46177586329
+- Final artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15275868277 (`Itsytv-macOS-26.tar.gz`)
