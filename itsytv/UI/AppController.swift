@@ -475,6 +475,12 @@ final class AppController: NSObject, NSMenuDelegate {
         ) {
             defaults.set(!defaults.bool(forKey: "showAppsSearch"), forKey: "showAppsSearch")
         })
+        menu.addItem(createCheckboxItem(
+            title: "Show Now Playing Controls",
+            isOn: defaults.object(forKey: "showNowPlaying") as? Bool ?? true
+        ) {
+            defaults.set(!(defaults.object(forKey: "showNowPlaying") as? Bool ?? true), forKey: "showNowPlaying")
+        })
         let shortcut = HotkeyStorage.load(deviceID: deviceID)
         menu.addItem(createActionItem(title: PanelOptions.shortcutTitle(for: shortcut)) {
             NotificationCenter.default.post(name: .showShortcutRecorder, object: nil)
@@ -513,7 +519,7 @@ final class AppController: NSObject, NSMenuDelegate {
                 x: 0,
                 y: 0,
                 width: DS.ControlSize.menuItemWidth,
-                height: DS.ControlSize.deviceMenuItemHeight
+                height: DS.ControlSize.menuItemHeight
             ),
             deviceName: device.name,
             state: state,
@@ -1010,6 +1016,11 @@ private final class DeviceStatusIconView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func layout() {
+        super.layout()
+        imageView.frame = bounds.insetBy(dx: 5, dy: 5)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         (usesAccentColor ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor).setFill()
         NSBezierPath(ovalIn: bounds).fill()
@@ -1019,9 +1030,11 @@ private final class DeviceStatusIconView: NSView {
 private final class DeviceMenuItemView: NSView {
     var onAction: (() -> Void)?
     private let closesMenuOnAction: Bool
+    private let icon: DeviceStatusIconView
     private let nameLabel: NSTextField
     private let shortcutLabel: NSTextField
     private var isMenuHighlighted = false
+    private var isPointerInside = false
     private var isPressed = false
 
     init(
@@ -1031,6 +1044,11 @@ private final class DeviceMenuItemView: NSView {
         closesMenuOnAction: Bool
     ) {
         self.closesMenuOnAction = closesMenuOnAction
+        icon = DeviceStatusIconView(
+            frame: .zero,
+            usesAccentColor: state.usesAccentColor,
+            accessibilityDescription: deviceName
+        )
         nameLabel = NSTextField(labelWithString: deviceName)
         shortcutLabel = NSTextField(labelWithString: "")
         super.init(frame: frame)
@@ -1038,25 +1056,17 @@ private final class DeviceMenuItemView: NSView {
         setAccessibilityLabel("\(deviceName), \(state.detail)")
         setAccessibilityRole(.button)
 
-        let iconSize: CGFloat = 28
-        let icon = DeviceStatusIconView(
-            frame: NSRect(x: 10, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize),
-            usesAccentColor: state.usesAccentColor,
-            accessibilityDescription: deviceName
-        )
         addSubview(icon)
-
-        let textX = icon.frame.maxX + 10
         nameLabel.font = .menuFont(ofSize: 0)
         nameLabel.lineBreakMode = .byTruncatingTail
-        nameLabel.frame = NSRect(x: textX, y: (bounds.height - 17) / 2, width: 150, height: 17)
         addSubview(nameLabel)
 
         shortcutLabel.font = .menuFont(ofSize: 11)
         shortcutLabel.textColor = .tertiaryLabelColor
         shortcutLabel.alignment = .right
-        shortcutLabel.frame = NSRect(x: 202, y: (bounds.height - 16) / 2, width: 46, height: 16)
         addSubview(shortcutLabel)
+        updateTrackingAreas()
+        layoutSubtreeIfNeeded()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1073,7 +1083,55 @@ private final class DeviceMenuItemView: NSView {
         needsDisplay = true
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        ))
+    }
+
+    override func layout() {
+        super.layout()
+        let verticalInset = max(0, (bounds.height - 22) / 2)
+        icon.frame = NSRect(x: 10, y: verticalInset, width: 22, height: 22)
+
+        let textX = icon.frame.maxX + 8
+        let shortcutWidth: CGFloat = 72
+        let shortcutX = max(textX, bounds.width - 10 - shortcutWidth)
+        nameLabel.frame = NSRect(
+            x: textX,
+            y: (bounds.height - 17) / 2,
+            width: max(0, shortcutX - textX - 8),
+            height: 17
+        )
+        shortcutLabel.frame = NSRect(
+            x: shortcutX,
+            y: (bounds.height - 16) / 2,
+            width: max(0, bounds.width - shortcutX - 10),
+            height: 16
+        )
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isPointerInside = true
+        updateContentColors()
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isPointerInside = false
+        updateContentColors()
+        needsDisplay = true
+    }
+
     override func mouseDown(with event: NSEvent) {
+        isPointerInside = true
         isPressed = true
         updateContentColors()
         needsDisplay = true
@@ -1094,13 +1152,13 @@ private final class DeviceMenuItemView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isMenuHighlighted || isPressed else { return }
-        (isPressed ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor).setFill()
+        guard isMenuHighlighted || isPointerInside || isPressed else { return }
+        NSColor.unemphasizedSelectedContentBackgroundColor.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 6, yRadius: 6).fill()
     }
 
     private func updateContentColors() {
-        let isHighlighted = isMenuHighlighted || isPressed
+        let isHighlighted = isMenuHighlighted || isPointerInside || isPressed
         nameLabel.textColor = isHighlighted ? .selectedMenuItemTextColor : .labelColor
         if shortcutLabel.textColor != .systemRed {
             shortcutLabel.textColor = isHighlighted ? .selectedMenuItemTextColor.withAlphaComponent(0.7) : .tertiaryLabelColor
@@ -1142,10 +1200,12 @@ struct PanelOptionsMenu: View {
     let onUnpair: () -> Void
     @AppStorage("alwaysOnTop") private var alwaysOnTop = true
     @AppStorage("showAppsSearch") private var showAppsSearch = false
+    @AppStorage("showNowPlaying") private var showNowPlaying = true
 
     var body: some View {
         Toggle("Always on Top", isOn: $alwaysOnTop)
         Toggle("Show App Search", isOn: $showAppsSearch)
+        Toggle("Show Now Playing Controls", isOn: $showNowPlaying)
         Divider()
         Button(PanelOptions.shortcutTitle(for: currentShortcut), action: onAssignShortcut)
             .disabled(deviceID == nil)

@@ -20,6 +20,7 @@ struct RemoteControlView: View {
     @State private var showUnpairHint = false
     @State private var unpairHintTask: Task<Void, Never>?
     @AppStorage("showAppsSearch") private var showAppsSearch = false
+    @AppStorage("showNowPlaying") private var showNowPlaying = true
 
     private var isConnected: Bool {
         manager.connectionStatus == .connected
@@ -123,7 +124,9 @@ struct RemoteControlView: View {
                         // Remote always rendered (hidden when on apps to keep size)
                         VStack(spacing: 0) {
                             RemoteTabContent(swipeEnabled: selectedTab == .remote && isConnected)
-                            NowPlayingBar()
+                            if showNowPlaying {
+                                NowPlayingBar()
+                            }
                         }
                         .opacity(selectedTab == .remote ? 1 : 0)
                         .allowsHitTesting(selectedTab == .remote)

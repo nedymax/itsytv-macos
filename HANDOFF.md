@@ -81,3 +81,15 @@ Each fixed audit item should also be checked against a real Apple TV.
 A native `NSPopover` or menu presentation would provide status-item anchoring, native dismissal and animation, better Space behavior and less custom window-management code. It would remove saved coordinates, drag handling, window-level management and much of the outside-click routing.
 
 The remote is taller and more interactive than a conventional menu. A popover cannot remain open while focus moves to another app, removes per-device positions and the current Always on Top option, and complicates text entry, shortcut recording, pairing and alerts. It follows the status item, so notch pressure and menu-bar availability can constrain its size. AppKit gesture views, keyboard routing and context menus would need a new integration test pass. Keep the floating panel for this release. A future spike can host the existing `PanelContentView` in an `NSPopover`, with the floating panel as fallback until those interactions work on a real Xcode build.
+
+## Follow-up fixes
+
+- Fresh pair setup enters PIN mode before the first challenge arrives, so a slow reconnect no longer remains on “Connecting…” until the 15-second timeout. Initial credential checks no longer enter the healthy-session reconnect loop before the companion session is ready.
+- The Apple TV status row uses a native-height menu row, bounds-based layout and a full-row AppKit tracking area. Hover and press use the same neutral translucent `unemphasizedSelectedContentBackgroundColor` surface used by inactive system menus. The icon remains independently tinted.
+- **Show Now Playing Controls** is a persisted option in the panel context menu and the mirrored status menu. It defaults on and removes the artwork, metadata, transport buttons and progress bar when off.
+
+Real-device checks for this follow-up:
+
+- Disconnect a paired Apple TV, select it again, and confirm that a normal reconnect reaches the remote. If the TV needs fresh pairing, confirm the PIN entry row appears before the timeout and accepts the PIN.
+- Open the status menu, move the pointer across the Apple TV row, and confirm the full row receives the same neutral translucent highlight as Sound or headphones. Confirm the row remains the native menu height and left-click still opens the remote.
+- Right-click the remote, turn **Show Now Playing Controls** off and on, then repeat from the status-menu options while the remote is open. Confirm the Now Playing block disappears and returns without changing the remote layout.
