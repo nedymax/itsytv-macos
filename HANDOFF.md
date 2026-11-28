@@ -98,3 +98,5 @@ The follow-up app build passed on GitHub Actions after the release branches were
 
 - Run: https://github.com/nedymax/itsytv-macos/actions/runs/46171299331
 - Artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15274505136 (`Itsytv-macOS-26.tar.gz`)
+
+Core was subsequently tightened for paired-handshake reconnects and is now at `d8a4b8a`. The next app workflow is the release artifact to use for this final core revision.
