@@ -22,7 +22,7 @@ The upstream click-outside preference is skipped because the required behavior i
 Core was built with the native SwiftPM command below.
 
 ```bash
-swift build --build-system native --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+swift build --build-system native --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX27.0.sdk
 ```
 
 The complete core test list passed through the stand-in XCTest harness described in `/Users/max/.claude/projects/-Users-max-ATV-Remote/memory/build-and-test-without-xcode.md`. `swift test` itself cannot run on this host because XCTest is unavailable in the Command Line Tools toolchain.
@@ -32,7 +32,7 @@ The app and app-test sources type-check with and without `-DAPPSTORE` against th
 ```bash
 swiftc -typecheck -swift-version 5 -enable-bare-slash-regex \
   -target arm64-apple-macos14.0 \
-  -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
+  -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX27.0.sdk \
   -I <release-core-build>/arm64-apple-macosx/debug/Modules \
   -parse-as-library $(find itsytv -name '*.swift')
 ```

@@ -3,7 +3,7 @@ options:
   deploymentTarget:
     macOS: "14.0"
   bundleIdPrefix: com.itsytv
-  xcodeVersion: "16.0"
+  xcodeVersion: "27.0"
   generateEmptyDirectories: true
   groupSortPosition: top
 

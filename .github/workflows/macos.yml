@@ -6,7 +6,7 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: macos-26
+    runs-on: macos-27
     timeout-minutes: 30
 
     steps:
@@ -18,11 +18,11 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Verify macOS 26 toolchain
+      - name: Verify macOS 27 toolchain
         run: |
           sw_vers
           xcodebuild -version
-          xcodebuild -version | head -n 1 | grep -Eq '^Xcode 26([. ]|$)'
+          xcodebuild -version | head -n 1 | grep -Eq '^Xcode 27([. ]|$)'
 
       - name: Generate Xcode project
         working-directory: itsytv-macos
@@ -51,14 +51,19 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             build
+          codesign --force --deep --sign - \
+            --timestamp=none \
+            build/Build/Products/Release/Itsytv.app
+          codesign --verify --deep --strict --verbose=2 \
+            build/Build/Products/Release/Itsytv.app
           mkdir -p artifacts
-          tar -czf artifacts/Itsytv-macOS-26.tar.gz \
+          tar -czf artifacts/Itsytv-macOS-27.tar.gz \
             -C build/Build/Products/Release \
             Itsytv.app
 
       - name: Upload app
         uses: actions/upload-artifact@v7
         with:
-          path: itsytv-macos/artifacts/Itsytv-macOS-26.tar.gz
+          path: itsytv-macos/artifacts/Itsytv-macOS-27.tar.gz
           if-no-files-found: error
           archive: false
