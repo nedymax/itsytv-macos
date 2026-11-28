@@ -93,3 +93,8 @@ Real-device checks for this follow-up:
 - Disconnect a paired Apple TV, select it again, and confirm that a normal reconnect reaches the remote. If the TV needs fresh pairing, confirm the PIN entry row appears before the timeout and accepts the PIN.
 - Open the status menu, move the pointer across the Apple TV row, and confirm the full row receives the same neutral translucent highlight as Sound or headphones. Confirm the row remains the native menu height and left-click still opens the remote.
 - Right-click the remote, turn **Show Now Playing Controls** off and on, then repeat from the status-menu options while the remote is open. Confirm the Now Playing block disappears and returns without changing the remote layout.
+
+The follow-up app build passed on GitHub Actions after the release branches were updated.
+
+- Run: https://github.com/nedymax/itsytv-macos/actions/runs/46171299331
+- Artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15274505136 (`Itsytv-macOS-26.tar.gz`)
