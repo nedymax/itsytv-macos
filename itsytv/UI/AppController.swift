@@ -93,8 +93,6 @@ final class AppController: NSObject, NSMenuDelegate {
     private var pendingOpenTimeoutWorkItem: DispatchWorkItem?
     private var isReconfiguringPanel = false
     private var isPresentingAlert = false
-    private var isDismissingPanel = false
-    private var disconnectsOnDismissal = true
 
     init(manager: AppleTVManager, iconLoader: AppIconLoader) {
         self.manager = manager
@@ -121,7 +119,6 @@ final class AppController: NSObject, NSMenuDelegate {
         panel = nil
         panelDeviceID = nil
         remoteWindow.closed()
-        isDismissingPanel = false
     }
 
     private func setupHotkeyHandler() {
@@ -519,7 +516,7 @@ final class AppController: NSObject, NSMenuDelegate {
                 x: 0,
                 y: 0,
                 width: DS.ControlSize.menuItemWidth,
-                height: DS.ControlSize.menuItemHeight
+                height: DS.ControlSize.deviceMenuItemHeight
             ),
             deviceName: device.name,
             state: state,
@@ -725,31 +722,26 @@ final class AppController: NSObject, NSMenuDelegate {
     /// Close the panel. By default that also ends the session; pass `false`
     /// when the connection has moved on to something the panel doesn't show.
     private func dismissPanel(disconnecting: Bool = true) {
-        guard let panel, !isDismissingPanel else { return }
-        isDismissingPanel = true
-        disconnectsOnDismissal = disconnecting
+        guard let panel else { return }
+        savePanelPosition()
+        panel.delegate = nil
+        self.panel = nil
+        panelDeviceID = nil
+        remoteWindow.closed()
+
+        // Order out the intact glass surface. AppKit owns the transition when
+        // close() orders the panel out, before any controls or session state reset.
+        panel.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
+        panel.close()
+
         removeKeyboardMonitor()
         if let observer = alwaysOnTopObserver {
             NotificationCenter.default.removeObserver(observer)
             alwaysOnTopObserver = nil
         }
-        savePanelPosition()
-        panel.ignoresMouseEvents = true
-
-        let fadeDuration = panelFadeDuration
-        guard fadeDuration > 0 else {
-            finishPanelDismissal(panel)
-            return
-        }
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = fadeDuration
-            panel.animator().alphaValue = 0
-        } completionHandler: { [weak self, weak panel] in
-            DispatchQueue.main.async {
-                guard let self, let panel else { return }
-                self.finishPanelDismissal(panel)
-            }
+        lastAlwaysOnTopValue = nil
+        if disconnecting, manager.connectionStatus != .disconnected {
+            manager.disconnect()
         }
     }
 
@@ -785,33 +777,6 @@ final class AppController: NSObject, NSMenuDelegate {
         }
         Pairing.forget(deviceID)
         manager.disconnect()
-    }
-
-    private var panelFadeDuration: TimeInterval {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.14
-    }
-
-    private func finishPanelDismissal(_ panel: NSPanel) {
-        guard self.panel === panel else {
-            isDismissingPanel = false
-            return
-        }
-
-        // Hide the complete composited window before changing connection state;
-        // otherwise SwiftUI redraws the glass while it is still fading onscreen.
-        panel.animationBehavior = .none
-        panel.orderOut(nil)
-        panel.delegate = nil
-        panel.close()
-        self.panel = nil
-        panelDeviceID = nil
-        remoteWindow.closed()
-        lastAlwaysOnTopValue = nil
-        isDismissingPanel = false
-        if disconnectsOnDismissal, manager.connectionStatus != .disconnected {
-            manager.disconnect()
-        }
-        disconnectsOnDismissal = true
     }
 
     private func savePanelPosition() {
@@ -996,7 +961,7 @@ enum DeviceMenuPresentationState: Equatable {
         }
     }
 
-    var usesAccentColor: Bool { self != .available }
+    var usesAccentColor: Bool { self == .connected }
 }
 
 private final class DeviceStatusIconView: NSView {
@@ -1016,11 +981,6 @@ private final class DeviceStatusIconView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func layout() {
-        super.layout()
-        imageView.frame = bounds.insetBy(dx: 5, dy: 5)
-    }
-
     override func draw(_ dirtyRect: NSRect) {
         (usesAccentColor ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor).setFill()
         NSBezierPath(ovalIn: bounds).fill()
@@ -1030,11 +990,9 @@ private final class DeviceStatusIconView: NSView {
 private final class DeviceMenuItemView: NSView {
     var onAction: (() -> Void)?
     private let closesMenuOnAction: Bool
-    private let icon: DeviceStatusIconView
     private let nameLabel: NSTextField
     private let shortcutLabel: NSTextField
     private var isMenuHighlighted = false
-    private var isPointerInside = false
     private var isPressed = false
 
     init(
@@ -1044,11 +1002,6 @@ private final class DeviceMenuItemView: NSView {
         closesMenuOnAction: Bool
     ) {
         self.closesMenuOnAction = closesMenuOnAction
-        icon = DeviceStatusIconView(
-            frame: .zero,
-            usesAccentColor: state.usesAccentColor,
-            accessibilityDescription: deviceName
-        )
         nameLabel = NSTextField(labelWithString: deviceName)
         shortcutLabel = NSTextField(labelWithString: "")
         super.init(frame: frame)
@@ -1056,17 +1009,25 @@ private final class DeviceMenuItemView: NSView {
         setAccessibilityLabel("\(deviceName), \(state.detail)")
         setAccessibilityRole(.button)
 
+        let iconSize: CGFloat = 28
+        let icon = DeviceStatusIconView(
+            frame: NSRect(x: 10, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize),
+            usesAccentColor: state.usesAccentColor,
+            accessibilityDescription: deviceName
+        )
         addSubview(icon)
+
+        let textX = icon.frame.maxX + 10
         nameLabel.font = .menuFont(ofSize: 0)
         nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.frame = NSRect(x: textX, y: (bounds.height - 17) / 2, width: 150, height: 17)
         addSubview(nameLabel)
 
         shortcutLabel.font = .menuFont(ofSize: 11)
         shortcutLabel.textColor = .tertiaryLabelColor
         shortcutLabel.alignment = .right
+        shortcutLabel.frame = NSRect(x: 202, y: (bounds.height - 16) / 2, width: 46, height: 16)
         addSubview(shortcutLabel)
-        updateTrackingAreas()
-        layoutSubtreeIfNeeded()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1083,55 +1044,7 @@ private final class DeviceMenuItemView: NSView {
         needsDisplay = true
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas {
-            removeTrackingArea(area)
-        }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
-    }
-
-    override func layout() {
-        super.layout()
-        let verticalInset = max(0, (bounds.height - 22) / 2)
-        icon.frame = NSRect(x: 10, y: verticalInset, width: 22, height: 22)
-
-        let textX = icon.frame.maxX + 8
-        let shortcutWidth: CGFloat = 72
-        let shortcutX = max(textX, bounds.width - 10 - shortcutWidth)
-        nameLabel.frame = NSRect(
-            x: textX,
-            y: (bounds.height - 17) / 2,
-            width: max(0, shortcutX - textX - 8),
-            height: 17
-        )
-        shortcutLabel.frame = NSRect(
-            x: shortcutX,
-            y: (bounds.height - 16) / 2,
-            width: max(0, bounds.width - shortcutX - 10),
-            height: 16
-        )
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isPointerInside = true
-        updateContentColors()
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isPointerInside = false
-        updateContentColors()
-        needsDisplay = true
-    }
-
     override func mouseDown(with event: NSEvent) {
-        isPointerInside = true
         isPressed = true
         updateContentColors()
         needsDisplay = true
@@ -1152,16 +1065,15 @@ private final class DeviceMenuItemView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isMenuHighlighted || isPointerInside || isPressed else { return }
-        NSColor.unemphasizedSelectedContentBackgroundColor.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 6, yRadius: 6).fill()
+        guard isMenuHighlighted || isPressed else { return }
+        (isPressed ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
     }
 
     private func updateContentColors() {
-        let isHighlighted = isMenuHighlighted || isPointerInside || isPressed
-        nameLabel.textColor = isHighlighted ? .selectedMenuItemTextColor : .labelColor
+        nameLabel.textColor = isPressed ? .selectedMenuItemTextColor : .labelColor
         if shortcutLabel.textColor != .systemRed {
-            shortcutLabel.textColor = isHighlighted ? .selectedMenuItemTextColor.withAlphaComponent(0.7) : .tertiaryLabelColor
+            shortcutLabel.textColor = isPressed ? .selectedMenuItemTextColor.withAlphaComponent(0.7) : .tertiaryLabelColor
         }
     }
 }
@@ -1384,7 +1296,7 @@ struct PanelContentView: View {
             case .disconnected, .connecting, .connected:
                 RemoteControlView(onUnpair: onUnpair)
             case .localNetworkDenied:
-                LocalNetworkDeniedView()
+                LocalNetworkDeniedView(onDismiss: onDismiss)
             case .error(let message):
                 ErrorView(message: message, onUnpair: onUnpair, onDismiss: onDismiss)
             default:
@@ -1399,10 +1311,10 @@ struct PanelContentView: View {
 
 extension AppController: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
-        guard (notification.object as? NSPanel) === panel,
+        guard let panel = notification.object as? NSPanel, panel === self.panel,
               !isReconfiguringPanel, !isPresentingAlert else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let panel = self.panel,
+        DispatchQueue.main.async { [weak self, weak panel] in
+            guard let self, let panel, panel === self.panel,
                   !panel.isKeyWindow,
                   !self.isReconfiguringPanel, !self.isPresentingAlert else { return }
             self.dismissPanel()

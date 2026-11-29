@@ -76,7 +76,8 @@ final class ShellStateTests: XCTestCase {
         XCTAssertEqual(DeviceMenuPresentationState(isConnected: true, isPaired: true), .connected)
         XCTAssertEqual(DeviceMenuPresentationState(isConnected: false, isPaired: true), .paired)
         XCTAssertEqual(DeviceMenuPresentationState(isConnected: false, isPaired: false), .available)
-        XCTAssertTrue(DeviceMenuPresentationState.paired.usesAccentColor)
+        XCTAssertTrue(DeviceMenuPresentationState.connected.usesAccentColor)
+        XCTAssertFalse(DeviceMenuPresentationState.paired.usesAccentColor)
         XCTAssertFalse(DeviceMenuPresentationState.available.usesAccentColor)
     }
 

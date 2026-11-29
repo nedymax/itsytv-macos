@@ -1454,7 +1454,7 @@ private struct PowerButton: View {
 
 /// macOS is waiting for the user to allow Itsytv in Local Network privacy.
 struct LocalNetworkDeniedView: View {
-    @Environment(AppleTVManager.self) private var manager
+    let onDismiss: () -> Void
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1473,9 +1473,7 @@ struct LocalNetworkDeniedView: View {
                 SystemSettingsPane.privacySecurity.open()
             }
             .buttonStyle(.borderedProminent)
-            Button("Cancel") {
-                manager.disconnect()
-            }
+            Button("Cancel", action: onDismiss)
             .font(.caption)
             .buttonStyle(.plain)
         }
@@ -1484,11 +1482,9 @@ struct LocalNetworkDeniedView: View {
 }
 
 struct ErrorView: View {
-    @Environment(AppleTVManager.self) private var manager
     let message: String
     let onUnpair: () -> Void
-    /// Closes the panel after dismissing a connection error.
-    var onDismiss: (() -> Void)?
+    let onDismiss: () -> Void
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1499,10 +1495,7 @@ struct ErrorView: View {
             Text(message)
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
-            Button("Dismiss") {
-                manager.disconnect()
-                onDismiss?()
-            }
+            Button("Dismiss", action: onDismiss)
             .buttonStyle(.borderedProminent)
 
             // A pair-verify failure means the Apple TV no longer recognizes our
