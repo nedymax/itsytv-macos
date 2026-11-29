@@ -44,7 +44,6 @@ The app workflow passed on the release branch after the final status-item routin
 - Run: https://github.com/nedymax/itsytv-macos/actions/runs/46058475912
 - Artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15228122404 (`Itsytv-macOS-26.tar.gz`)
 
-GitHub currently reports no registered workflows or runs for `nedymax/itsytv-core`, even though `.github/workflows/tests.yml` is present on `main` and `release/2.1`. The core release was therefore verified locally with the native build and stand-in XCTest harness. Re-enable or register Actions for the fork before treating a hosted core result as available.
 
 ## Real-device checklist
 
@@ -99,11 +98,16 @@ The follow-up app build passed on GitHub Actions after the release branches were
 - Run: https://github.com/nedymax/itsytv-macos/actions/runs/46171299331
 - Artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15274505136 (`Itsytv-macOS-26.tar.gz`)
 
-Core was subsequently tightened for paired-handshake reconnects and is now at `48edfc5`. The final app workflow built against that revision and passed.
+The last SDK 26 build included core commit `48edfc5` for paired-handshake reconnects. These links are historical.
 
-- Final run: https://github.com/nedymax/itsytv-macos/actions/runs/46177586329
-- Final artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15275868277 (`Itsytv-macOS-26.tar.gz`)
+- SDK 26 run: https://github.com/nedymax/itsytv-macos/actions/runs/46177586329
+- SDK 26 artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15275868277 (`Itsytv-macOS-26.tar.gz`)
 
 ## macOS 27 build
 
 The hosted runner label is `xcode-27`. The app build checks the SDK major version and keeps a macOS 14.0 deployment target. CI ad-hoc signs the direct app with its sandbox and network entitlements and verifies the bundle before packaging. This test artifact has no Developer ID notarization and may require approval under Privacy & Security.
+
+- Core release commit `fb830fe` passed 182 XCTest cases on GitHub. The SDK 27 native build and a regenerated 182-case stand-in harness also passed locally. [Core run](https://github.com/nedymax/itsytv-core/actions/runs/46272217081)
+- App release commit `b704bc6` passed 36 hosted app tests and compiled the App Store variant. The downloaded direct build matched GitHub’s SHA-256 digest, passed strict bundle-signature verification, and contained both the sandbox and outgoing network entitlements. The executable records SDK 27.0 and minimum macOS 14.0. [App run](https://github.com/nedymax/itsytv-macos/actions/runs/46272216603) · [Verified app artifact](https://github.com/nedymax/itsytv-macos/actions/artifacts/15314279327)
+
+For the first download, extract the archive in Finder and launch the app. Check whether Privacy & Security offers approval if prompted, then run the reconnect, hover and Now Playing checks above. Gatekeeper first launch and physical Apple TV behavior still need a user test.
