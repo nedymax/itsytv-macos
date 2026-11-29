@@ -975,14 +975,14 @@ private final class DeviceStatusIconView: NSView {
         imageView.frame.origin = NSPoint(x: 6, y: 6)
         imageView.image = NSImage(systemSymbolName: "appletv.fill", accessibilityDescription: accessibilityDescription)
         imageView.imageScaling = .scaleProportionallyUpOrDown
-        imageView.contentTintColor = .white
+        imageView.contentTintColor = usesAccentColor ? .white : .secondaryLabelColor
         addSubview(imageView)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        (usesAccentColor ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor).setFill()
+        (usesAccentColor ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.10)).setFill()
         NSBezierPath(ovalIn: bounds).fill()
     }
 }
@@ -993,6 +993,7 @@ private final class DeviceMenuItemView: NSView {
     private let nameLabel: NSTextField
     private let shortcutLabel: NSTextField
     private var isMenuHighlighted = false
+    private var hoverArea: NSTrackingArea?
     private var isPressed = false
 
     init(
@@ -1009,15 +1010,15 @@ private final class DeviceMenuItemView: NSView {
         setAccessibilityLabel("\(deviceName), \(state.detail)")
         setAccessibilityRole(.button)
 
-        let iconSize: CGFloat = 28
+        let iconSize: CGFloat = 26
         let icon = DeviceStatusIconView(
-            frame: NSRect(x: 10, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize),
+            frame: NSRect(x: 11, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize),
             usesAccentColor: state.usesAccentColor,
             accessibilityDescription: deviceName
         )
         addSubview(icon)
 
-        let textX = icon.frame.maxX + 10
+        let textX = icon.frame.maxX + 6
         nameLabel.font = .menuFont(ofSize: 0)
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.frame = NSRect(x: textX, y: (bounds.height - 17) / 2, width: 150, height: 17)
@@ -1040,20 +1041,33 @@ private final class DeviceMenuItemView: NSView {
     func setMenuHighlighted(_ highlighted: Bool) {
         isMenuHighlighted = highlighted
         if !highlighted { isPressed = false }
-        updateContentColors()
         needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        setMenuHighlighted(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setMenuHighlighted(false)
     }
 
     override func mouseDown(with event: NSEvent) {
         isPressed = true
-        updateContentColors()
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
         let releasedInside = bounds.contains(convert(event.locationInWindow, from: nil))
         isPressed = false
-        updateContentColors()
         needsDisplay = true
         guard releasedInside else { return }
         if closesMenuOnAction {
@@ -1066,15 +1080,11 @@ private final class DeviceMenuItemView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard isMenuHighlighted || isPressed else { return }
-        (isPressed ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
-    }
-
-    private func updateContentColors() {
-        nameLabel.textColor = isPressed ? .selectedMenuItemTextColor : .labelColor
-        if shortcutLabel.textColor != .systemRed {
-            shortcutLabel.textColor = isPressed ? .selectedMenuItemTextColor.withAlphaComponent(0.7) : .tertiaryLabelColor
-        }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let ink: NSColor = dark ? .white : .black
+        let opacity: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.24 : (dark ? 0.12 : 0.07)
+        ink.withAlphaComponent(opacity).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 0), xRadius: 10, yRadius: 10).fill()
     }
 }
 

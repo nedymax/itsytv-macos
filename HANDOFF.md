@@ -84,13 +84,13 @@ The remote is taller and more interactive than a conventional menu. A popover ca
 ## Follow-up fixes
 
 - Fresh pair setup enters PIN mode before the first challenge arrives, so a slow reconnect no longer remains on “Connecting…” until the 15-second timeout. Initial credential checks no longer enter the healthy-session reconnect loop before the companion session is ready.
-- The device row restores the shipped `modern` layout and selection drawing (40 pt row, 28 pt badge). Only the connected TV gets the accent badge. A paired, disconnected TV uses gray.
+- The device row uses a 32 pt selection, a 26 pt badge and a neutral translucent hover and press fill measured against the supplied Sound screenshot. The material remains visible underneath. Only the connected TV gets the accent badge. A paired, disconnected TV uses gray.
 - **Show Now Playing Controls** is a persisted option in the panel context menu and the mirrored status menu. It defaults on and removes the artwork, metadata, transport buttons and progress bar when off.
 
 Real-device checks for this follow-up:
 
 - Disconnect a paired Apple TV, select it again, and confirm that a normal reconnect reaches the remote. If the TV needs fresh pairing, confirm the PIN entry row appears before the timeout and accepts the PIN.
-- Open the status menu while connected. Confirm the active TV is colored, then close the remote and reopen the menu. Confirm the same paired TV is gray. Move between two devices and check the restored row highlight and shortcut labels.
+- Open the status menu while connected. Confirm the active TV is colored, then close the remote and reopen the menu. Confirm the same paired TV is gray. Move between two devices and check that the highlight tracks the pointer and leaves the underlying material visible. Check shortcut labels and test both appearances.
 - With a connected remote, click another app, close with ⌘W, then use the menu-bar toggle repeatedly. Check for a dim frame, flashing glass, or a second remote opening. Repeat with Always on Top off and Reduce Motion on. The floating panel now uses AppKit’s utility-window close animation, with immediate dismissal for Reduce Motion. The status menu uses AppKit’s menu tracking and dismissal.
 - Right-click the remote, turn **Show Now Playing Controls** off and on, then repeat from the status-menu options while the remote is open. Confirm the Now Playing block disappears and returns without changing the remote layout.
 

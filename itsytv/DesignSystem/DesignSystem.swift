@@ -105,7 +105,7 @@ enum DS {
     enum ControlSize {
         static let iconMedium: CGFloat = 14
         static let menuItemHeight: CGFloat = 28
-        static let deviceMenuItemHeight: CGFloat = 40
+        static let deviceMenuItemHeight: CGFloat = 32
         static let menuItemWidth: CGFloat = 260
     }
 }
