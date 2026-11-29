@@ -1085,7 +1085,8 @@ private final class DeviceMenuItemView: NSView {
         let ink: NSColor = dark ? .white : .black
         let opacity: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.24 : (dark ? 0.12 : 0.07)
         ink.withAlphaComponent(opacity).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 0), xRadius: 10, yRadius: 10).fill()
+        // Match the 5 pt top margin AppKit supplies around the first row.
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 10, yRadius: 10).fill()
     }
 }
 
