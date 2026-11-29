@@ -27,7 +27,7 @@ swift build --build-system native --sdk /Library/Developer/CommandLineTools/SDKs
 
 The complete core test list passed through the stand-in XCTest harness described in `/Users/max/.claude/projects/-Users-max-ATV-Remote/memory/build-and-test-without-xcode.md`. `swift test` itself cannot run on this host because XCTest is unavailable in the Command Line Tools toolchain.
 
-The app and app-test sources type-check with and without `-DAPPSTORE` against the release core module using the recipe below. Both passes emit only the existing Combine visibility warning for the one-second now-playing timer. XcodeGen generation, focused `RemoteWindow` executable checks and source parsing passed locally. A complete Xcode build and XCTest run require the GitHub Actions runner.
+On SDK 26, the app and app-test sources passed local type-checks with and without `-DAPPSTORE`. On SDK 27, the local CLT-only type-check below stops at a missing `SwiftUIMacros.StateMacro` plugin. The release workflow runs the direct build and tests and compiles the App Store configuration with full Xcode. XcodeGen generation, focused `RemoteWindow` executable checks and source parsing passed locally. A complete Xcode build and XCTest run require the GitHub Actions runner.
 
 ```bash
 swiftc -typecheck -swift-version 5 -enable-bare-slash-regex \
@@ -103,3 +103,7 @@ Core was subsequently tightened for paired-handshake reconnects and is now at `4
 
 - Final run: https://github.com/nedymax/itsytv-macos/actions/runs/46177586329
 - Final artifact: https://github.com/nedymax/itsytv-macos/actions/artifacts/15275868277 (`Itsytv-macOS-26.tar.gz`)
+
+## macOS 27 build
+
+The hosted runner label is `xcode-27`. The app build checks the SDK major version and keeps a macOS 14.0 deployment target. CI ad-hoc signs the direct app with its sandbox and network entitlements and verifies the bundle before packaging. This test artifact has no Developer ID notarization and may require approval under Privacy & Security.
