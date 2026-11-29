@@ -577,6 +577,7 @@ final class AppController: NSObject, NSMenuDelegate {
             .environment(manager)
             .environment(iconLoader)
             .environment(keyboardHighlight)
+            .environment(\.appearsActive, true)
 
         let hostingView = NSHostingView(rootView: panelContent)
         hostingView.safeAreaRegions = []
@@ -729,8 +730,8 @@ final class AppController: NSObject, NSMenuDelegate {
         panelDeviceID = nil
         remoteWindow.closed()
 
-        // Order out the intact glass surface. AppKit owns the transition when
-        // close() orders the panel out, before any controls or session state reset.
+        // Start AppKit’s close transition while the controls still have their
+        // active appearance, before disconnecting changes the SwiftUI tree.
         panel.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
         panel.close()
 
@@ -1323,12 +1324,8 @@ extension AppController: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
         guard let panel = notification.object as? NSPanel, panel === self.panel,
               !isReconfiguringPanel, !isPresentingAlert else { return }
-        DispatchQueue.main.async { [weak self, weak panel] in
-            guard let self, let panel, panel === self.panel,
-                  !panel.isKeyWindow,
-                  !self.isReconfiguringPanel, !self.isPresentingAlert else { return }
-            self.dismissPanel()
-        }
+        // Deferring even one turn lets AppKit display inactive glass first.
+        dismissPanel()
     }
 
     func windowWillClose(_ notification: Notification) {
